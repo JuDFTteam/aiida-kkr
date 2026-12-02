@@ -926,3 +926,30 @@ def get_natyp(structure):
         for ikind in range(len(sitekind.symbols)):
             counter += 1
     return counter
+
+
+def get_alat_override(gf_calc, structure):
+    """
+    Return the ALATBASIS in the inputcard of the KKR calculation `gf_calc` if it differs from the alat a new
+    inputcard would get for `structure` (by more than KKRimp's tolerance of 1e-11), else None.
+
+    KKRimp stops if a potential's ALAT differs from the GF write-out's by more than 1e-11, and masci-tools picks
+    its Ang->Bohr constant per process (MASCI_TOOLS_USE_OLD_CONSTANTS, about 4e-10 apart), so a calculation made
+    under another constant than the stored host run needs that run's ALATBASIS.
+    """
+    import re
+    from numpy import array
+    from masci_tools.io.common_functions import get_Ang2aBohr, get_alat_from_bravais
+
+    try:
+        inputcard = gf_calc.base.repository.get_object_content('inputcard')
+    except (FileNotFoundError, OSError):
+        return None
+    match = re.search(r'^\s*ALATBASIS\s*=\s*(\S+)', inputcard, re.MULTILINE)
+    if match is None:
+        return None
+    alat_gf = float(match.group(1))
+    alat_new = get_alat_from_bravais(array(structure.cell) * get_Ang2aBohr(), is3D=structure.pbc[2])
+    if abs(alat_gf - alat_new) <= 1e-11:
+        return None
+    return alat_gf
