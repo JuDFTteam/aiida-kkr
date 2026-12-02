@@ -7,7 +7,7 @@ some helper methods to do so with AiiDA
 from aiida.orm import Code, load_node, Bool
 from aiida.engine import WorkChain, ToContext, if_
 from masci_tools.io.kkr_params import kkrparams
-from aiida_kkr.tools.common_workfunctions import test_and_get_codenode, get_parent_paranode, update_params_wf, get_inputs_kkr, get_extra_options
+from aiida_kkr.tools.common_workfunctions import test_and_get_codenode, get_parent_paranode, update_params_wf, get_inputs_kkr, get_extra_options, get_alat_override
 from aiida_kkr.calculations import KkrCalculation, KkrimpCalculation, VoronoiCalculation
 from aiida.engine import CalcJob
 from aiida.orm import CalcJobNode
@@ -17,12 +17,13 @@ from aiida.common.exceptions import InputValidationError
 from aiida_kkr.tools.save_output_nodes import create_out_dict_node
 from aiida_kkr.workflows.dos import kkr_dos_wc
 from aiida_kkr.workflows.bs import set_energy_params
+from aiida_kkr.tools import find_parent_structure
 import os
 
 __copyright__ = (u'Copyright (c), 2018, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
 __license__ = 'MIT license, see LICENSE.txt file'
-__version__ = '0.6.1'
+__version__ = '0.6.2'
 __contributors__ = (u'Fabian Bertoldo', u'Philipp Rüßmann')
 
 # ToDo: add more default values to wf_parameters
@@ -380,6 +381,13 @@ class kkr_flex_wc(WorkChain):
             paranode_flex = update_params_wf(self.ctx.input_params_KKR, updatenode, **input_links)
         else:
             paranode_flex = self.ctx.input_params_KKR
+
+        # the host's potentials keep the ALATBASIS of the host run, which KKRimp checks against the write-out's
+        host_calc = self.inputs.remote_data.base.links.get_incoming(link_label_filter='remote_folder').first().node
+        alat_host = get_alat_override(host_calc, find_parent_structure(host_calc))
+        if alat_host is not None:
+            self.report(f'INFO: use ALATBASIS={alat_host} of the host calculation (pk {host_calc.pk})')
+            paranode_flex = update_params_wf(paranode_flex, Dict({'alat_override': alat_host}))
         self.ctx.flex_kkrparams = paranode_flex
         self.ctx.flex_runopt = runopt
 

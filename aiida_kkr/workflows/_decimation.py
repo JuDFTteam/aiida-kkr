@@ -19,7 +19,7 @@ from masci_tools.io.common_functions import get_Ry2eV
 __copyright__ = (u'Copyright (c), 2020, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
 __license__ = 'MIT license, see LICENSE.txt file'
-__version__ = '0.4.0'
+__version__ = '0.4.1'
 __contributors__ = u'Philipp Rüßmann'
 
 _eV2Ry = 1.0 / get_Ry2eV()
@@ -793,6 +793,20 @@ def get_substrate_structure(nprinc, nplayer, slab_calc, use_left=True):
     return struc_substrate
 
 
+def _overwrite_params(params, params_overwrite, skip_runopt):
+    """
+    Set the values of `params_overwrite` in the kkrparams `params`. A RUNOPT there is added to the run options the
+    workflow set (deci-out or DECIMATE) instead of replacing them, leaving out `skip_runopt`, the other step's flag.
+    """
+    if params_overwrite is None:
+        return
+    for k, v in params_overwrite.get_dict().items():
+        if k == 'RUNOPT' and v is not None:
+            own = params.get_value('RUNOPT') or []
+            v = own + [opt for opt in v if opt not in own and opt != skip_runopt]
+        params.set_value(k, v)
+
+
 def _make_d_substrate(d, params_overwrite, slab_alat, nkz):
     """
     Create the input parameters for the substrate calculation
@@ -819,9 +833,7 @@ def _make_d_substrate(d, params_overwrite, slab_alat, nkz):
         dsubstrate.set_value('BZDIVIDE', bzdiv)
 
     # overwrite params from input node
-    if params_overwrite is not None:
-        for k, v in params_overwrite.get_dict().items():
-            dsubstrate.set_value(k, v)
+    _overwrite_params(dsubstrate, params_overwrite, skip_runopt='DECIMATE')
 
     # use alat from slab calculation
     dsubstrate = {
@@ -853,9 +865,7 @@ def _make_d_deci(d, struc_deci, params_overwrite, slab_alat, use_left=True):
     runopts = [i for i in runopts if i != 'deci-out']  # remove deci-out flag
     runopts += ['DECIMATE']
     ddeci.set_value('RUNOPT', runopts)
-    if params_overwrite is not None:
-        for k, v in params_overwrite.get_dict().items():
-            ddeci.set_value(k, v)
+    _overwrite_params(ddeci, params_overwrite, skip_runopt='deci-out')
 
     # use alat from slab calculation
     ddeci = {k: v for k, v in ddeci.get_dict().items() if v is not None}  # clean up removing None values from dict
