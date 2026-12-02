@@ -109,10 +109,20 @@ def _flex_self(host_inputcard):
     host = _gf_calc(host_inputcard)
     host.pk = 1
     first = SimpleNamespace(node=host)
-    remote = SimpleNamespace(base=SimpleNamespace(links=SimpleNamespace(get_incoming=lambda **_: SimpleNamespace(first=lambda: first))))
+    remote = SimpleNamespace(
+        base=SimpleNamespace(links=SimpleNamespace(get_incoming=lambda **_: SimpleNamespace(first=lambda: first)))
+    )
     return SimpleNamespace(
         inputs=AttributeDict({'remote_data': remote}),
-        ctx=AttributeDict({'input_params_KKR': Dict({'LMAX': 2, 'NSPIN': 1, 'RMAX': 7.0, 'GMAX': 65.0, 'RCLUSTZ': 2.3})}),
+        ctx=AttributeDict({
+            'input_params_KKR': Dict({
+                'LMAX': 2,
+                'NSPIN': 1,
+                'RMAX': 7.0,
+                'GMAX': 65.0,
+                'RCLUSTZ': 2.3
+            })
+        }),
         report=print,
         exit_codes=SimpleNamespace(),
     )
