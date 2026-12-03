@@ -19,7 +19,12 @@ KKRimp tools
    :members:
    :private-members:
    :special-members:
-   
+
+KKRimp's starting inverse Jacobian (G0FILE)
+-------------------------------------------
+.. automodule:: aiida_kkr.tools.kkrimp_g0
+   :members:
+
 Plotting tools
 --------------
 .. automodule:: aiida_kkr.tools.plot_kkr

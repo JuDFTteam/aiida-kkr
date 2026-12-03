@@ -8,12 +8,14 @@ all errors and warnings and show them to the user.
 import tarfile
 import os
 from aiida import __version__ as aiida_core_version
-from aiida.orm import Dict, CalcJobNode
+from aiida.orm import ArrayData, Dict, CalcJobNode
 from aiida.common.exceptions import InputValidationError, NotExistent, NotExistentAttributeError
 from aiida.parsers.parser import Parser
 from aiida_kkr.calculations.kkrimp import KkrimpCalculation
 from aiida_kkr.tools.context import open_files_in_context
 from aiida_kkr.tools.dict_util import sanitize_nonfinite, record_nonfinite
+from aiida_kkr.tools.kkrimp_g0 import G0PROJ_FILENAME
+from masci_tools.io.kkrimp_g0 import read_g0proj
 from masci_tools.io.parsers.kkrparser_functions import check_error_category
 from masci_tools.io.parsers.kkrimp_parser_functions import KkrimpParserFunctions
 from pprint import pprint
@@ -22,7 +24,7 @@ from contextlib import ExitStack
 __copyright__ = (u'Copyright (c), 2018, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
 __license__ = 'MIT license, see LICENSE.txt file'
-__version__ = '0.7.0'
+__version__ = '0.8.0'
 __contributors__ = (u'Philipp Rüßmann', u'Raffaele Aliberti')
 
 
@@ -144,6 +146,10 @@ class KkrimpParser(Parser):
                 out_dict['parser_warnings'].append(f_err.replace('Error', 'Warning'))
         out_dict['parser_errors'] = msg_list
 
+        # projections on the G0FILE vectors, written by KKRimp when it was given a G0FILE
+        if calc.base.links.get_incoming(link_label_filter='g0__basis').all():
+            self._parse_g0proj(out_folder, list_of_files, out_dict)
+
         # replace non-finite values (NaN, inf) which cannot be stored in the database
         # this is checked independently of `success` since a diverged calculation can parse without errors
         nonfinite_paths = sanitize_nonfinite(out_dict)
@@ -156,6 +162,25 @@ class KkrimpParser(Parser):
             return self.exit_codes.ERROR_NONFINITE_OUTPUT
         if not success:
             return self.exit_codes.ERROR_PARSING_KKRIMPCALC
+
+    def _parse_g0proj(self, out_folder, list_of_files, out_dict):
+        """Output `out_g0proj` as the ArrayData `g0_projections`; a missing or unreadable file is a warning."""
+        warning = None
+        if G0PROJ_FILENAME not in list_of_files:
+            warning = f"Warning! File '{G0PROJ_FILENAME}' not found."
+        else:
+            try:
+                with out_folder.base.repository.open(G0PROJ_FILENAME, 'rb') as handle:
+                    proj = read_g0proj(handle)
+            except ValueError as err:
+                warning = f'Warning! {G0PROJ_FILENAME} not readable: {err}'
+            else:
+                node = ArrayData()
+                for name, value in proj.items():
+                    node.set_array(name, value)
+                self.out('g0_projections', node)
+        if warning is not None:
+            out_dict.setdefault('parser_warnings', []).append(warning)
 
     def _check_file_existance(self, files, keyname, fname, icrit, file_errors):
         """Check if file called `fname` exists and then
