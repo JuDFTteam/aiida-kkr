@@ -45,8 +45,8 @@ class kkr_imp_sub_wc(WorkChain):
     :param impurity_info: (Dict), Parameter node with information
                           about the impurity cluster
 
-    wf_parameters['pot_ns_cutoff_factor_simple_mixing'] (default None, off): if set, the simple-mixing calculations get
-    POT_NS_CUTOFF = POT_NS_WRITE_CUTOFF = factor * convergence_criterion (suggested factor 0.1), so that they neither
+    wf_parameters['pot_ns_cutoff_factor_simple_mixing'] (default 0.1; None switches it off): the simple-mixing calculations
+    get POT_NS_CUTOFF = POT_NS_WRITE_CUTOFF = factor * convergence_criterion, so that they neither
     zero nor drop non-spherical channels at their loose QBOUND; the Anderson/Broyden calculations get KKRimp's defaults
     (0.1*QBOUND, QBOUND) explicitly, since a restart from a remote folder would otherwise inherit the simple-mixing values.
     POT_NS_WRITE_CUTOFF needs a KKRimp built from jukkr develop >= 56597657; older binaries ignore it, but they do read
@@ -86,7 +86,7 @@ class kkr_imp_sub_wc(WorkChain):
         'nsimplemixfirst': 0,  # number of simple mixing step at the beginning of Broyden mixing
         # None (off) or a factor (suggested 0.1): the simple-mixing calculations get
         # POT_NS_CUTOFF = POT_NS_WRITE_CUTOFF = factor * convergence_criterion, see the class docstring
-        'pot_ns_cutoff_factor_simple_mixing': None,
+        'pot_ns_cutoff_factor_simple_mixing': 0.1,
         'mag_init': False,  # initialize and converge magnetic calculation
         'hfield': [0.02, 5],  # Ry                     # external magnetic field used in initialization step
         'init_pos': None,  # position in unit cell where magnetic field is applied [default (None) means apply to all]
@@ -534,7 +534,7 @@ class kkr_imp_sub_wc(WorkChain):
                     return self.exit_codes.ERROR_SETTING_LAST_REMOTE  # pylint: disable=no-member
 
             # check if mixing strategy should be changed
-            last_mixing_scheme = self.ctx.last_params.get_dict()['IMIX']
+            last_mixing_scheme = self.ctx.last_params.get_dict().get('IMIX')
             if last_mixing_scheme is None:
                 last_mixing_scheme = 0
 
@@ -743,7 +743,7 @@ class kkr_imp_sub_wc(WorkChain):
             # step 3:
             message = f'INFO: update parameters to: {para_check.get_set_values()}'
             self.report(message)
-            updatenode = Dict(para_check.get_dict())
+            updatenode = Dict(para_check.get_dict(drop_none=True))
             updatenode.label = label
             updatenode.description = description
             paranode_new = updatenode  #update_params_wf(self.ctx.last_params, updatenode)

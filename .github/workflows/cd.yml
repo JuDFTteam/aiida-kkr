@@ -94,12 +94,10 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.11", "3.12"]
-        # Stays on 2.5.2 until the archives in tests/data_dir/ are re-exported. aiida-core
-        # 2.6+ breaks the aiida-test-cache replay those workflow tests depend on: measured
-        # 2026-09-20, 16 of 20 workflow tests fail on 2.9.2 against 19 of 20 passing here.
-        aiida: [{version: 'aiida-core==2.5.2', name: '2.5.2'}]
-        # pinned for the same reason as in ci.yml (JuDFTteam/masci-tools#255 vs the test archive caches)
-        masci-tools: [{version: 'git+https://github.com/JuDFTteam/masci-tools.git@c90e581521fac05bb9f1242ca2b666407d02105f', name: '-masci-develop'}]
+        # the aiida-core version the archives in tests/data_dir/ were recorded with (#198)
+        aiida: [{version: 'aiida-core==2.9.2', name: '2.9.2'}]
+        # the same masci-tools commit as in ci.yml (#198)
+        masci-tools: [{version: 'git+https://github.com/JuDFTteam/masci-tools.git@fbd6f4e5a70a2257db706909498fbb79a2d12188', name: '-masci-develop'}]
         allowed-to-fail: [false]
 
     services:
@@ -147,11 +145,9 @@ jobs:
 
     - name: Install aiida-kkr
       run: |
-        pip install ${{ matrix.aiida.version }} ${{ matrix.masci-tools.version }}
-        # aiida-test-cache comes from PyPI (0.0.1) via .[testing]. Its git main branch needs
-        # aiida-core >= 2.6 -- it calls NodeCaching.compute_hash, which does not exist before
-        # that -- so the two move together, in the follow-up that re-exports the archives.
-        pip install .[testing]
+        # aiida-test-cache's only PyPI release (0.0.1) needs aiida-core < 2.6, so its git main is installed at the
+        # commit the archives were recorded with; PyPI does not accept a git URL in the testing extra
+        pip install ${{ matrix.aiida.version }} ${{ matrix.masci-tools.version }} "aiida-test-cache @ git+https://github.com/aiidateam/aiida-test-cache.git@2eeca565e571410c5a05343b83b55b49e58a0920" .[testing]
         pip freeze
 
     - name: Migrate AiiDA workflow caches

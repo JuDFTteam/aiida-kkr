@@ -6,7 +6,8 @@ kkr_codename = 'kkrhost'
 kkrimp_codename = 'kkrimp'
 voro_codename = 'voronoi'
 computername = 'localhost'
-queuename = ''
+# the queue (partition) for re-recording the test archives with real codes (conftest._remote_test_code); not hashed
+queuename = os.environ.get('AIIDA_KKR_TEST_QUEUE', '')
 
 cwd = os.getcwd()
 workdir = cwd + '/jukkr/work'

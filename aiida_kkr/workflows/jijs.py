@@ -217,7 +217,7 @@ class kkr_jij_wc(WorkChain):
 
         # set Jij parameters
         para_jij, runopts = self._get_para_jij(params)
-        updatenode = Dict(para_jij.get_dict())
+        updatenode = Dict(para_jij.get_dict(drop_none=True))
         updatenode.label = 'Jij params'
         paranode_jij = update_params_wf(params, updatenode)
         self.ctx.jij_params = paranode_jij
