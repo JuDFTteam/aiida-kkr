@@ -70,7 +70,8 @@ class Test_kkrimp_calculation(object):
         # set 1 simple mixing step
         kkrimp_params = kkrparams(params_type='kkrimp')
         kkrimp_params.set_multiple_values(SCFSTEPS=1, IMIX=0, MIXFAC=0.05)
-        ParamsKKRimp = Dict(dict=kkrimp_params.get_dict())
+        # without the unset keys, so that a new kkrparams key leaves the hash, and the archive's cache hit, unchanged
+        ParamsKKRimp = Dict(kkrimp_params.get_dict(drop_none=True))
 
         # create new KKRimp calculation
         options = {'resources': {'num_machines': 1, 'tot_num_mpiprocs': 1}, 'queue_name': queuename}
