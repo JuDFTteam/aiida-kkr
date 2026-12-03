@@ -71,7 +71,7 @@ def test_scf_wc_Cu_simple(aiida_profile_clean, voronoi_local_code, kkrhost_local
     options = Dict(options)
 
     # Finally we use the kkrparams class to prepare a valid set of KKR parameters that are stored as a Dict object for the use in aiida
-    ParaNode = Dict(kkrparams(LMAX=2, RMAX=7, GMAX=65, NSPIN=1, RCLUSTZ=1.9).get_dict())
+    ParaNode = Dict(kkrparams(LMAX=2, RMAX=7, GMAX=65, NSPIN=1, RCLUSTZ=1.9).get_dict(drop_none=True))
 
     label = 'KKR-scf for Cu bulk'
     descr = 'KKR self-consistency workflow for Cu bulk'

@@ -12,6 +12,12 @@ from aiida.common.hashing import make_hash
 # from aiida.manage.tests.pytest_fixtures import aiida_profile, temp_dir
 # from aiida.tools.pytest_fixtures import *
 import aiida_kkr
+import aiida.tools.archive
+from aiida.tools.archive.abstract import get_format
+
+# aiida-test-cache (main, 2eeca565) imports `get_format` from `aiida.tools.archive`, which does not export it, on every
+# archive import; it lives in `aiida.tools.archive.abstract`.
+aiida.tools.archive.get_format = get_format
 
 pytest_plugins = [
     'aiida.manage.tests.pytest_fixtures',
@@ -128,11 +134,66 @@ def aiida_local_code_factory_prepend(aiida_localhost_serial):  # pylint: disable
     return get_code
 
 
+def _remote_test_code(executable, entrypoint):
+    """A code on a remote computer, for re-recording the test archives with real calculations.
+
+    Set ``AIIDA_KKR_TEST_CODES`` to a JSON file of the form::
+
+        {"computer": {"label": ..., "hostname": ..., "workdir": ..., "transport_type": "core.ssh",
+                      "scheduler_type": "core.slurm", "configure": {...}, "default_mpiprocs_per_machine": 1},
+         "codes": {"kkr.x": {"filepath_executable": ..., "prepend_text": ...}, "voronoi.exe": {...},
+                   "kkrflex.exe": {...}}}
+
+    and run the workflow tests with ``--archive-cache-overwrite``. Returns ``None`` when the variable is unset, which is
+    the normal case: the local (fake) executables then stand in, and the calculations are replayed from the archives.
+    The archive cache hashes a code by its calculation plugin only, so codes made here match the local ones.
+    """
+    import json
+    import os
+    from aiida import orm
+    from aiida.common.exceptions import NotExistent
+
+    spec_file = os.environ.get('AIIDA_KKR_TEST_CODES')
+    if not spec_file:
+        return None
+    spec = json.loads(pathlib.Path(spec_file).read_text(encoding='utf-8'))
+    comp = spec['computer']
+    try:
+        computer = orm.Computer.collection.get(label=comp['label'])
+    except NotExistent:
+        computer = orm.Computer(
+            label=comp['label'],
+            hostname=comp['hostname'],
+            workdir=comp['workdir'],
+            transport_type=comp['transport_type'],
+            scheduler_type=comp['scheduler_type']
+        ).store()
+        computer.set_default_mpiprocs_per_machine(comp.get('default_mpiprocs_per_machine', 1))
+        computer.set_minimum_job_poll_interval(comp.get('minimum_job_poll_interval', 10.))
+        computer.configure(**comp.get('configure', {}))
+    label = f'{executable}-remote-test'
+    try:
+        return orm.load_code(f'{label}@{computer.label}')
+    except NotExistent:
+        code_spec = spec['codes'][executable]
+        code = orm.InstalledCode(
+            label=label,
+            computer=computer,
+            filepath_executable=code_spec['filepath_executable'],
+            default_calc_job_plugin=entrypoint
+        )
+        code.prepend_text = code_spec.get('prepend_text', '')
+        return code.store()
+
+
 @pytest.fixture(scope='function')
 def reuse_local_code(aiida_local_code_factory_prepend):
 
     def _get_code(executable, exec_relpath, entrypoint, prepend_text=None, use_export_file=True):
         import os
+        remote_code = _remote_test_code(executable, entrypoint)
+        if remote_code is not None:
+            return remote_code
         from aiida.orm import ProcessNode, QueryBuilder, Code, load_node
 
         try:

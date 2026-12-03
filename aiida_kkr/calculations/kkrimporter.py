@@ -178,7 +178,7 @@ class KkrImporterCalculation(KkrCalculation):
             parameters.read_keywords_from_inputcard(inputcard=local_path)
 
             # Create Dict node based on the namelist and link as input.
-            aiida_parameters = Dict(dict=parameters.get_dict())
+            aiida_parameters = Dict(dict=parameters.get_dict(drop_none=True))
             self.use_parameters(aiida_parameters)
 
             # Create a StructureData node from inputs

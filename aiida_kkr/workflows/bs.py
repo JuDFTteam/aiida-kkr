@@ -412,7 +412,7 @@ Settings for running a LDA+U calculation. The Dict node should be of the form
             NPOL=0,
         )
 
-        updatenode = Dict(para_check.get_dict())
+        updatenode = Dict(para_check.get_dict(drop_none=True))
         updatenode.label = label + 'KKRparam_BS'
         updatenode.description = 'KKR parameter node extracted from remote_folder' + descr + ' as well as wf_parameter input node.'
 

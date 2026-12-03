@@ -44,7 +44,7 @@ def test_kkr_startpot_wc_Cu(aiida_profile_clean, voronoi_local_code, kkrhost_loc
     params_vorostart = Dict(wfd)
 
     # Finally we use the kkrparams class to prepare a valid set of KKR parameters that are stored as a Dict object for the use in aiida
-    ParaNode = Dict(kkrparams(LMAX=2, NSPIN=1, RCLUSTZ=1.9).get_dict())
+    ParaNode = Dict(kkrparams(LMAX=2, NSPIN=1, RCLUSTZ=1.9).get_dict(drop_none=True))
 
     # create process builder to set parameters
     builder = kkr_startpot_wc.get_builder()
@@ -142,7 +142,7 @@ def test_kkr_startpot_parent_KKR(aiida_profile_clean, voronoi_local_code, enable
 
     # create process builder to set parameters
     builder = kkr_startpot_wc.get_builder()
-    builder.calc_parameters = Dict(params.get_dict())
+    builder.calc_parameters = Dict(params.get_dict(drop_none=True))
     builder.metadata.description = 'voronoi startpot workflow with parent_KKR input'
     builder.metadata.label = 'startpot for increased lmax'
     builder.voronoi = voronoi_local_code

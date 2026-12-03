@@ -471,7 +471,7 @@ class kkr_startpot_wc(WorkChain):
                 for key, val in self._kkr_default_params[0].items():
                     kkrparams_default.set_value(key, val, silent=True)
                 # create Dict node
-                params = orm.Dict(dict=kkrparams_default.get_dict())
+                params = orm.Dict(dict=kkrparams_default.get_dict(drop_none=True))
                 params.label = 'Defaults for KKR parameter node'
                 params.description = f'defaults as defined in kkrparams of version {para_version}'
             #  set last_params accordingly (used below for provenance tracking)
@@ -565,7 +565,7 @@ class kkr_startpot_wc(WorkChain):
                 kkr_para.set_value('EF_SET', self.ctx.ef_set)
                 self.report(f'INFO: setting Fermi level of stating potential to {self.ctx.ef_set}')
 
-            updatenode = orm.Dict(dict=kkr_para.get_dict())
+            updatenode = orm.Dict(dict=kkr_para.get_dict(drop_none=True))
             updatenode.description = f'changed values: {update_list}'
             if first_iter:
                 updatenode.label = 'initial params from wf input'

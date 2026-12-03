@@ -7,6 +7,7 @@ import numpy as np
 from aiida.orm import load_node, Dict, load_group
 from aiida.engine import run_get_node
 from aiida_kkr.workflows import combine_imps_wc, kkr_scf_wc
+from ..dbsetup import queuename
 from ..conftest import import_with_migration
 
 # activate debug mode?
@@ -57,7 +58,7 @@ def get_builder_basic(label, kkrhost_local_code, kkrimp_local_code):
     builder.scf.kkrimp = kkrimp_local_code
     # set computer options
     options = {
-        'queue_name': '',
+        'queue_name': queuename,
         'resources': {
             'num_machines': 1
         },

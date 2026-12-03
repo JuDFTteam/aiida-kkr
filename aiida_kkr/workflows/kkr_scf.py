@@ -776,7 +776,7 @@ class kkr_scf_wc(WorkChain):
                 self.report('WARNING: found NSPIN=1 but for maginit needs NPIN=2. Overwrite this automatically')
                 para_check.set_value('NSPIN', 2, silent=True)
                 self.report(f'INFO: update parameters to: {para_check.get_set_values()}')
-                updatenode = orm.Dict(dict=para_check.get_dict())
+                updatenode = orm.Dict(dict=para_check.get_dict(drop_none=True))
                 updatenode.label = 'overwritten KKR input parameters'
                 updatenode.description = 'Overwritten KKR input parameter to correct NSPIN to 2'
                 params = update_params_wf(params, updatenode)
@@ -956,7 +956,7 @@ class kkr_scf_wc(WorkChain):
                     return self.exit_codes.ERROR_LAST_REMOTE_NOT_FOUND  # pylint: disable=no-member
 
             # check if mixing strategy should be changed
-            last_mixing_scheme = self.ctx.last_params.get_dict()['IMIX']
+            last_mixing_scheme = self.ctx.last_params.get_dict().get('IMIX')
             if last_mixing_scheme is None:
                 last_mixing_scheme = 0
 
@@ -1026,7 +1026,7 @@ class kkr_scf_wc(WorkChain):
 
             # step 3:
             self.report(f'INFO: update parameters to: {para_check.get_set_values()}')
-            updatenode = orm.Dict(dict=para_check.get_dict())
+            updatenode = orm.Dict(dict=para_check.get_dict(drop_none=True))
             updatenode.label = label
             updatenode.description = description
 
