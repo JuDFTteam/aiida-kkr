@@ -71,7 +71,8 @@ jobs:
 
     - name: Install python dependencies
       run: |
-        pip install .[pre-commit]
+        # pylint resolves kkrparams.get_dict(drop_none=...), which is not in a masci-tools release yet: same commit as the tests
+        pip install .[pre-commit] "masci-tools @ git+https://github.com/JuDFTteam/masci-tools.git@fbd6f4e5a70a2257db706909498fbb79a2d12188"
         pip freeze
 
     - name: Run pre-commit
