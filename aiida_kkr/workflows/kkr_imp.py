@@ -21,7 +21,7 @@ from aiida_kkr.tools.common_workfunctions import get_extra_options, get_alat_ove
 __copyright__ = (u'Copyright (c), 2017, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
 __license__ = 'MIT license, see LICENSE.txt file'
-__version__ = '0.10.2'
+__version__ = '0.11.0'
 __contributors__ = (u'Fabian Bertoldo', u'Philipp Rüßmann')
 #TODO: generalize workflow to multiple impurities
 #TODO: add additional checks for the input
@@ -106,6 +106,7 @@ class kkr_imp_wc(WorkChain):
                 'initial_noco_angles',
                 'rimpshift',
                 'settings_LDAU',
+                'g0',
             )
         )
 
@@ -239,6 +240,7 @@ class kkr_imp_wc(WorkChain):
         spec.output('last_calc_info', valid_type=Dict)
         spec.output('converged_potential', valid_type=SinglefileData, required=False)
         spec.output('remote_data_gf', valid_type=RemoteData)
+        spec.expose_outputs(kkr_imp_sub_wc, include=('g0_info',))
 
     def start(self):
         """
@@ -840,6 +842,8 @@ class kkr_imp_wc(WorkChain):
                 builder.rimpshift = self.inputs.scf.rimpshift
             if 'settings_LDAU' in self.inputs.scf:
                 builder.settings_LDAU = self.inputs.scf.settings_LDAU
+            if 'basis' in self.inputs.scf.get('g0', {}):
+                builder.g0 = self.inputs.scf.g0
         builder.wf_parameters = kkrimp_params
         future = self.submit(builder)
 
@@ -899,6 +903,8 @@ class kkr_imp_wc(WorkChain):
             self.out('last_calc_info', last_calc_info)
             self.out('converged_potential', self.ctx.kkrimp_scf_sub.outputs.host_imp_pot)
             self.out('remote_data_gf', self.ctx.gf_remote)
+            if 'g0_info' in self.ctx.kkrimp_scf_sub.outputs:
+                self.out('g0_info', self.ctx.kkrimp_scf_sub.outputs.g0_info)
 
             # print final message before exiting
             self.report('INFO: created 3 output nodes for the KKR impurity workflow.')

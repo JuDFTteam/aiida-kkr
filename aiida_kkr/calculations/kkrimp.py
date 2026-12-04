@@ -30,7 +30,7 @@ __contributors__ = (u'Philipp Rüßmann', u'Fabian Bertoldo')
 #TODO: implement 'ilayer_center' consistency check
 
 
-def _validate_g0(value, _ctx):
+def _validate_g0(value, ctx):  # pylint: disable=unused-argument
     """The `g0` namespace takes both a basis and a response, or neither."""
     if value and ('basis' in value) != ('response' in value):
         return 'the `g0` namespace needs both `basis` and `response`'
