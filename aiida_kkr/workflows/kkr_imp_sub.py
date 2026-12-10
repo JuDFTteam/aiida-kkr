@@ -5,7 +5,7 @@ and some helper methods to do so with AiiDA
 """
 
 from aiida import __version__ as aiida_core_version
-from aiida.orm import Float, Code, CalcJobNode, RemoteData, StructureData, Dict, SinglefileData, FolderData, Bool, Int
+from aiida.orm import Float, Code, CalcJobNode, RemoteData, StructureData, Dict, SinglefileData, FolderData, Bool, Int, ArrayData
 from aiida.engine import WorkChain, ToContext, while_, if_, calcfunction
 from masci_tools.io.kkr_params import kkrparams
 from aiida_kkr.tools import test_and_get_codenode, get_inputs_kkrimp, kick_out_corestates_wf, get_ldaumatrices, get_LDAU_initmatrices_dict
@@ -14,11 +14,12 @@ from numpy import array
 import tarfile, os
 from aiida_kkr.tools.save_output_nodes import create_out_dict_node
 from aiida_kkr.tools.common_workfunctions import get_extra_options
+from aiida_kkr.tools import kkrimp_g0
 
 __copyright__ = (u'Copyright (c), 2017, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
 __license__ = 'MIT license, see LICENSE.txt file'
-__version__ = '0.12.2'
+__version__ = '0.13.0'
 __contributors__ = (u'Fabian Bertoldo', u'Philipp Ruessmann', u'David Antognini Silva')
 
 #TODO: work on return results function
@@ -144,10 +145,39 @@ class kkr_imp_sub_wc(WorkChain):
 
         spec.expose_inputs(KkrimpCalculation, include=('initial_noco_angles', 'rimpshift'))
 
+        spec.input_namespace(
+            'g0',
+            required=False,
+            validator=_validate_g0,
+            help="""
+A starting inverse Jacobian for KKRimp's mixer, looked up from measured responses of the impurity's neighbours in Z (see
+`aiida_kkr.tools.kkrimp_g0`, whose `select_basis` and `select_lookup_responses` pick the inputs from the store). The
+lookup runs once in the workflow; every KkrimpCalculation then builds its G0FILE for its own MIXFAC and FCM. When no
+operator can be used (no neighbour in range, an eigenvalue at or below zero, a basis that does not fit the run, a start
+from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_info` says which and why.
+"""
+        )
+        spec.input('g0.basis', valid_type=ArrayData, required=False, help='The host\'s compact basis.')
+        spec.input(
+            'g0.magnetic',
+            valid_type=Bool,
+            required=False,
+            help='Whether the impurity is magnetic; the magnetisation channel then takes the operator of magnetic '
+            'neighbours only. Required with `g0.basis`.'
+        )
+        spec.input_namespace(
+            'g0.responses',
+            valid_type=ArrayData,
+            dynamic=True,
+            required=False,
+            help='The measured neighbours\' response nodes, e.g. `{\'z25\': node, \'z27\': node}`.'
+        )
+
         # Here the structure of the workflow is defined
         spec.outline(
             cls.start,
             if_(cls.validate_input)(
+                cls.lookup_g0,
                 while_(cls.condition)(
                     cls.update_kkrimp_params,
                     # TODO: encapsulate this in restarting mechanism (should be a base class of workflows that start calculations)
@@ -221,6 +251,12 @@ class kkr_imp_sub_wc(WorkChain):
         # Define the outputs of the workflow
         spec.output('workflow_info', valid_type=Dict)
         spec.output('host_imp_pot', valid_type=SinglefileData, required=False)
+        spec.output(
+            'g0_info',
+            valid_type=Dict,
+            required=False,
+            help='With `g0` inputs: whether the operator was used, the reason if not, the neighbours and weights.'
+        )
 
     def start(self):
         """
@@ -256,6 +292,10 @@ class kkr_imp_sub_wc(WorkChain):
         self.ctx.neutr_all_steps = []
         # LDA+U settings, either from input port or extracted from kkrimp_remote
         self.ctx.settings_LDAU = None
+        # starting inverse Jacobian: the looked-up response (None: not used) and what g0_info reports
+        self.ctx.g0_response = None
+        self.ctx.g0_info = None
+        self.ctx.g0_layout_checked = False
 
         # input para
         wf_dict = self.inputs.wf_parameters.get_dict()
@@ -437,6 +477,74 @@ class kkr_imp_sub_wc(WorkChain):
             self.report(message)
 
         return inputs_ok
+
+    def lookup_g0(self):
+        """Look up the impurity's response from the `g0` inputs; flag the cases that cannot use it."""
+        g0_inputs = self.inputs.get('g0', {})
+        if 'basis' not in g0_inputs:
+            return
+        basis = g0_inputs['basis']
+        responses = dict(g0_inputs.get('responses', {}))
+        host = basis.base.attributes.get('host')
+        other_hosts = {node.base.attributes.get('host') for node in responses.values()} - {host}
+        zimp = self._g0_zimp()
+        reason = None
+        if 'kkrimp_remote' in self.inputs:
+            reason = 'a start from kkrimp_remote is not supported'
+        elif zimp is None:
+            reason = 'not a single impurity'
+        elif other_hosts:
+            reason = f'responses of host {sorted(other_hosts)}, the basis is of {host}'
+        if reason is not None:
+            self.ctx.g0_info = {'used': False, 'reason': reason}
+        else:
+            result = kkrimp_g0.lookup_g0_response(Int(zimp), g0_inputs['magnetic'], basis, **responses)
+            self.ctx.g0_info = result['info'].get_dict()
+            self.ctx.g0_response = result.get('response')
+        self.report(f'INFO: starting inverse Jacobian: {self.ctx.g0_info}')
+
+    def _g0_zimp(self):
+        """The impurity's atomic number, or None for more than one impurity."""
+        if 'impurity_info' in self.inputs:
+            imp_info = self.inputs.impurity_info
+        else:
+            gf_calc = self.inputs.remote_data.base.links.get_incoming(link_label_filter='remote_folder').first().node
+            imp_info = gf_calc.inputs.impurity_info
+        zimp = imp_info.get_dict().get('Zimp')
+        if isinstance(zimp, list):
+            zimp = zimp[0] if len(zimp) == 1 else None
+        return None if zimp is None else int(zimp)
+
+    def _attach_g0(self, inputs):
+        """Add the `g0` inputs to a KkrimpCalculation's inputs, after checking once that the basis fits the run."""
+        if self.ctx.g0_response is None:
+            return
+        if not self.ctx.g0_layout_checked:
+            self.ctx.g0_layout_checked = True
+            problems = self._g0_layout_problems(inputs)
+            if problems:
+                self.ctx.g0_info = dict(self.ctx.g0_info, used=False, reason='the basis does not fit the run')
+                self.ctx.g0_info['layout_problems'] = problems
+                self.ctx.g0_response = None
+                self.report(f'WARNING: running without the starting inverse Jacobian: {problems}')
+                return
+        inputs['g0'] = {'basis': self.inputs.g0.basis, 'response': self.ctx.g0_response}
+
+    def _g0_layout_problems(self, inputs):
+        """`kkrimp_g0.layout_problems` on the files the first KkrimpCalculation receives."""
+        gf_calc = inputs['host_Greenfunction_folder'].base.links.get_incoming(link_label_filter='remote_folder'
+                                                                              ).first().node
+        with gf_calc.outputs.retrieved.base.repository.open(KkrimpCalculation._KKRFLEX_ATOMINFO) as file:
+            atominfo_lines = file.readlines()
+        with inputs['impurity_potential'].open() as file:
+            potential_lines = file.readlines()
+        # as KkrimpCalculation sets them: from the host, overwritten by the KKRimp parameters
+        settings = {key: gf_calc.inputs.parameters.get_dict().get(key) for key in ('NSPIN', 'INS')}
+        settings.update({k: v for k, v in inputs['parameters'].get_dict().items() if k in settings and v is not None})
+        return kkrimp_g0.layout_problems(
+            kkrimp_g0.basis_from_node(self.inputs.g0.basis), potential_lines, atominfo_lines, settings['NSPIN'],
+            settings['INS']
+        )
 
     def condition(self):
         """
@@ -897,6 +1005,8 @@ class kkr_imp_sub_wc(WorkChain):
         if 'rimpshift' in self.inputs:
             inputs['rimpshift'] = self.inputs.rimpshift
 
+        self._attach_g0(inputs)
+
         # run the KKR calculation
         message = 'INFO: doing calculation'
         self.report(message)
@@ -1284,6 +1394,8 @@ class kkr_imp_sub_wc(WorkChain):
         # store out_potential as SingleFileData only if this was no DOS run
         if not self.ctx.dos_run:
             self.out('host_imp_pot', self.ctx.last_pot)
+        if self.ctx.g0_info is not None:
+            self.out('g0_info', create_out_dict_node(Dict(self.ctx.g0_info)))
 
         # print results table for overview
         # table layout:
@@ -1328,6 +1440,13 @@ class kkr_imp_sub_wc(WorkChain):
                 self.report(f'old value: {new_params[key]}')
                 self.report(f'overwritten value: {val}')
             new_params[key] = val
+
+
+def _validate_g0(value, ctx):  # pylint: disable=unused-argument
+    """With a `g0.basis`, `g0.magnetic` is required."""
+    if value and 'basis' in value and 'magnetic' not in value:
+        return '`g0.magnetic` is required with `g0.basis`'
+    return None
 
 
 @calcfunction

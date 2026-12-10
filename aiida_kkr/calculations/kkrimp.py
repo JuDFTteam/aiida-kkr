@@ -4,7 +4,7 @@ Input plug-in for a KKRimp calculation.
 """
 
 from aiida.engine import CalcJob
-from aiida.orm import CalcJobNode, Dict, RemoteData, SinglefileData, Bool
+from aiida.orm import ArrayData, CalcJobNode, Dict, RemoteData, SinglefileData, Bool
 from aiida.common.utils import classproperty
 from aiida.common.exceptions import (InputValidationError, ValidationError, UniquenessError)
 from aiida.common.datastructures import (CalcInfo, CodeInfo)
@@ -15,6 +15,7 @@ from aiida_kkr.tools.tools_kkrimp import modify_potential, make_scoef, write_sco
 from aiida_kkr.tools.common_workfunctions import get_username
 from aiida_kkr.tools.ldau import get_ldaupot_text
 from aiida_kkr.tools.imp_cluster_tools import get_scoef_single_imp
+from aiida_kkr.tools import kkrimp_g0
 from masci_tools.io.common_functions import search_string, get_ef_from_potfile
 import os
 import tarfile
@@ -23,10 +24,17 @@ import numpy as np
 __copyright__ = (u'Copyright (c), 2018, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
 __license__ = 'MIT license, see LICENSE.txt file'
-__version__ = '0.10.3'
+__version__ = '0.11.0'
 __contributors__ = (u'Philipp Rüßmann', u'Fabian Bertoldo')
 
 #TODO: implement 'ilayer_center' consistency check
+
+
+def _validate_g0(value, ctx):  # pylint: disable=unused-argument
+    """The `g0` namespace takes both a basis and a response, or neither."""
+    if value and ('basis' in value) != ('response' in value):
+        return 'the `g0` namespace needs both `basis` and `response`'
+    return None
 
 
 class KkrimpCalculation(CalcJob):
@@ -192,8 +200,33 @@ Note: The length of the 'shifts' attribute should be an array with three numbers
 """
         )
 
+        spec.input_namespace(
+            'g0',
+            required=False,
+            validator=_validate_g0,
+            help="""
+A starting inverse Jacobian for KKRimp's mixer (config key `G0FILE`). The file is built at submission from the host's
+compact basis and the impurity's response matrix, for this calculation's `MIXFAC` and `FCM`, written into the sandbox
+and kept out of the repository; the calculation deletes it on the remote after KKRimp ends. `G0STRAIGHT` and
+`G0ANDERSON` in `parameters` choose the mixing phases it acts in (both on by default). See `aiida_kkr.tools.kkrimp_g0`.
+"""
+        )
+        spec.input('g0.basis', valid_type=ArrayData, required=False, help='The host\'s compact basis.')
+        spec.input(
+            'g0.response',
+            valid_type=ArrayData,
+            required=False,
+            help='The response matrix on the basis, e.g. the `response` output of `lookup_g0_response`.'
+        )
+
         # define outputs
         spec.output('output_parameters', valid_type=Dict, required=True, help='results of the KKRimp calculation')
+        spec.output(
+            'g0_projections',
+            valid_type=ArrayData,
+            required=False,
+            help='Per iteration, the input potential and the residual projected on the `G0FILE` vectors (`out_g0proj`).'
+        )
         spec.default_output_node = 'output_parameters'
         # define exit codes, also used in parser
         spec.exit_code(301, 'ERROR_NO_RETRIEVED_FOLDER', message='Retrieved folder of KKRimp calculation not found.')
@@ -224,7 +257,7 @@ Note: The length of the 'shifts' attribute should be an array with three numbers
 
         # Prepare input files for KKRimp calculation
         # 1. fill kkr params for KKRimp, write config file and eventually also kkrflex_llyfac file
-        self._extract_and_write_config(
+        params_kkrimp = self._extract_and_write_config(
             parent_calc_folder, params_host, parameters, tempfolder,
             kkrflex_file_paths[KkrCalculation._KKRFLEX_ATOMINFO]
         )
@@ -234,6 +267,10 @@ Note: The length of the 'shifts' attribute should be an array with three numbers
         )
         # 3. change kkrflex_atominfo to match impurity case
         self._change_atominfo(imp_info, kkrflex_file_paths, tempfolder)
+        # 4. a starting inverse Jacobian, checked against the files KKRimp reads
+        use_g0 = self._g0_inputs() is not None
+        if use_g0:
+            self._write_g0file(tempfolder, params_kkrimp)
 
         # prepare copy and retrieve lists
         local_copy_list = []  # potential already in tempfolder which is copied in full
@@ -267,6 +304,9 @@ Note: The length of the 'shifts' attribute should be an array with three numbers
         # add Jij files to retrieve list if calculation if in Jij mode
         retrieve_list = self.add_jij_files(tempfolder, retrieve_list)
 
+        if use_g0:
+            retrieve_list.append(kkrimp_g0.G0PROJ_FILENAME)
+
         # change local and remote copy list if GF is found on remote machine
         remote_symlink_list, local_copy_list = self.get_remote_symlink(local_copy_list)
 
@@ -277,6 +317,11 @@ Note: The length of the 'shifts' attribute should be an array with three numbers
         calcinfo.remote_copy_list = []
         calcinfo.remote_symlink_list = remote_symlink_list
         calcinfo.retrieve_list = retrieve_list
+        if use_g0:
+            # up to 0.9 GB that is a deterministic function of the g0 inputs and the parameters
+            calcinfo.provenance_exclude_list = [kkrimp_g0.G0_FILENAME]
+            # ponytail: a job killed at its wall-clock limit skips this and leaves the file
+            calcinfo.append_text = f'rm -f {kkrimp_g0.G0_FILENAME}'
 
         codeinfo = CodeInfo()
         codeinfo.cmdline_params = []
@@ -554,7 +599,45 @@ Note: The length of the 'shifts' attribute should be an array with three numbers
             self.report('Found `initial_noco_angles` input node, writing kkrflex_angle file')
             self._write_kkrflex_angle(parameters, GFhost_folder, tempfolder)
 
+        if dict(params_kkrimp.get_set_values()).get('G0FILE') is not None:
+            # a restart inherits its parent's parameters, and KKRimp stops on a G0FILE missing from the sandbox
+            raise InputValidationError('G0FILE is set by the calculation from its `g0` inputs, not in `parameters`')
+
         # write config.cfg
+        with tempfolder.open(self._CONFIG, u'w') as config_file:
+            params_kkrimp.fill_keywords_to_inputfile(output=config_file)
+
+        return params_kkrimp
+
+    def _g0_inputs(self):
+        """``(basis, response)`` nodes of the `g0` namespace, or ``None`` when it is empty."""
+        g0_inputs = self.inputs.get('g0', {})
+        if 'basis' not in g0_inputs:
+            return None
+        return g0_inputs['basis'], g0_inputs['response']
+
+    def _write_g0file(self, tempfolder, params_kkrimp):
+        """Write the `G0FILE` for this calculation's `MIXFAC` and `FCM` and add the key to `config.cfg`.
+
+        The basis is first compared with the sandbox's potential and `kkrflex_atominfo`, the files whose layout KKRimp's
+        mixer uses; KKRimp stops on a file that does not fit, so a mismatch fails the submission instead.
+        """
+        basis_node, response_node = self._g0_inputs()
+        basis = kkrimp_g0.basis_from_node(basis_node)
+        with tempfolder.open(self._POTENTIAL, u'r') as file:
+            potential_lines = file.readlines()
+        with tempfolder.open(self._KKRFLEX_ATOMINFO, u'r') as file:
+            atominfo_lines = file.readlines()
+        problems = kkrimp_g0.layout_problems(
+            basis, potential_lines, atominfo_lines, params_kkrimp.get_value('NSPIN'), params_kkrimp.get_value('INS')
+        )
+        if problems:
+            raise InputValidationError('the `g0` basis does not fit this run: ' + '; '.join(problems))
+        with tempfolder.open(kkrimp_g0.G0_FILENAME, 'wb') as handle:
+            kkrimp_g0.write_g0file(
+                handle, basis, response_node, params_kkrimp.get_value('MIXFAC'), params_kkrimp.get_value('FCM')
+            )
+        params_kkrimp.set_value('G0FILE', kkrimp_g0.G0_FILENAME)
         with tempfolder.open(self._CONFIG, u'w') as config_file:
             params_kkrimp.fill_keywords_to_inputfile(output=config_file)
 

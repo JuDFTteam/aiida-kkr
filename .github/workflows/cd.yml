@@ -71,8 +71,9 @@ jobs:
 
     - name: Install python dependencies
       run: |
-        # pylint resolves kkrparams.get_dict(drop_none=...), which is not in a masci-tools release yet: same commit as the tests
-        pip install .[pre-commit] "masci-tools @ git+https://github.com/JuDFTteam/masci-tools.git@fbd6f4e5a70a2257db706909498fbb79a2d12188"
+        # pylint resolves kkrparams.get_dict(drop_none=...) and masci_tools.io.kkrimp_g0, neither in a masci-tools release yet:
+        # same commit as the tests
+        pip install .[pre-commit] "masci-tools @ git+https://github.com/JuDFTteam/masci-tools.git@f37b782537cecd54b7c8ca3680b94e3e2e39142e"
         pip freeze
 
     - name: Run pre-commit
@@ -98,7 +99,7 @@ jobs:
         # the aiida-core version the archives in tests/data_dir/ were recorded with (#198)
         aiida: [{version: 'aiida-core==2.9.2', name: '2.9.2'}]
         # the same masci-tools commit as in ci.yml (#198)
-        masci-tools: [{version: 'git+https://github.com/JuDFTteam/masci-tools.git@fbd6f4e5a70a2257db706909498fbb79a2d12188', name: '-masci-develop'}]
+        masci-tools: [{version: 'git+https://github.com/JuDFTteam/masci-tools.git@f37b782537cecd54b7c8ca3680b94e3e2e39142e', name: '-masci-develop'}]
         allowed-to-fail: [false]
 
     services:
