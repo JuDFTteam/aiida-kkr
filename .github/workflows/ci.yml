@@ -66,8 +66,9 @@ jobs:
 
     - name: Install python dependencies
       run: |
-        # pylint resolves kkrparams.get_dict(drop_none=...), which is not in a masci-tools release yet: same commit as the tests
-        pip install .[pre-commit] "masci-tools @ git+https://github.com/JuDFTteam/masci-tools.git@fbd6f4e5a70a2257db706909498fbb79a2d12188"
+        # pylint resolves kkrparams.get_dict(drop_none=...) and masci_tools.io.kkrimp_g0, neither in a masci-tools release yet:
+        # same commit as the tests
+        pip install .[pre-commit] "masci-tools @ git+https://github.com/JuDFTteam/masci-tools.git@f37b782537cecd54b7c8ca3680b94e3e2e39142e"
         pip freeze
 
     - name: Run pre-commit
@@ -92,9 +93,10 @@ jobs:
         python-version: ["3.10", "3.11", "3.12"]
         # the aiida-core version the archives in tests/data_dir/ were recorded with (#198)
         aiida: [{version: 'aiida-core==2.9.2', name: '2.9.2'}]
-        # masci-tools develop at the commit the archives in tests/data_dir/ were re-exported against (#198); parameter
-        # Dicts are built with kkrparams.get_dict(drop_none=True), so later kkrparams keys leave their hashes unchanged.
-        masci-tools: [{version: 'git+https://github.com/JuDFTteam/masci-tools.git@fbd6f4e5a70a2257db706909498fbb79a2d12188', name: '-masci-develop'}]
+        # masci-tools develop fbd6f4e5 (the archives in tests/data_dir/ were re-exported against it, #198) plus the
+        # kkrimp_g0 module of masci-tools PR #261, until that is merged; parameter Dicts are built with
+        # kkrparams.get_dict(drop_none=True), so later kkrparams keys leave their hashes unchanged.
+        masci-tools: [{version: 'git+https://github.com/JuDFTteam/masci-tools.git@f37b782537cecd54b7c8ca3680b94e3e2e39142e', name: '-masci-develop'}]
         allowed-to-fail: [false]
 
     services:

@@ -17,13 +17,12 @@ KKRimp can start its mixer from a low-rank inverse Jacobian read from the file n
 import numpy as np
 from aiida.engine import calcfunction
 from aiida.orm import ArrayData, Dict, Group, QueryBuilder
-from masci_tools.io import kkrimp_g0 as g0
 from masci_tools.io.common_functions import search_string
 
 __copyright__ = (u'Copyright (c), 2026, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
 __license__ = 'MIT license, see LICENSE.txt file'
-__version__ = '0.1.0'
+__version__ = '0.1.1'
 
 G0_FILENAME = 'g0.bin'
 G0PROJ_FILENAME = 'out_g0proj'
@@ -35,7 +34,16 @@ METRIC = 'kkrimp_mixstr_rms'
 FCM_DEFAULT = 2.0
 
 
+def _g0():
+    """masci-tools' ``kkrimp_g0``, imported on first use: released masci-tools versions do not have it yet, and the
+    KKRimp plugins import this module whether or not a run uses the operator."""
+    from masci_tools.io import kkrimp_g0  # pylint: disable=import-outside-toplevel
+    return kkrimp_g0
+
+
 # --------------------------------------------------------------------------------------------- nodes
+
+
 def basis_to_node(basis, **attributes):
     """An unstored ``ArrayData`` holding a :class:`masci_tools.io.kkrimp_g0.G0Basis`; ``attributes`` are added."""
     arrays, layout = basis.to_arrays()
@@ -52,7 +60,7 @@ def basis_to_node(basis, **attributes):
 def basis_from_node(node):
     """The :class:`masci_tools.io.kkrimp_g0.G0Basis` held by an ``ArrayData`` from :func:`basis_to_node`."""
     arrays = {name: node.get_array(name) for name in node.get_arraynames()}
-    return g0.G0Basis.from_arrays(arrays, node.base.attributes.get('g0_basis'))
+    return _g0().G0Basis.from_arrays(arrays, node.base.attributes.get('g0_basis'))
 
 
 def _n_charge(basis_node):
@@ -185,10 +193,10 @@ def lookup_g0_response(z, magnetic, basis, **responses):
         'magnetic': node.base.attributes.get('magnetic'),
         'valid': node.base.attributes.get('valid', True)
     } for node in responses.values()]
-    response, channels, info = g0.lookup_response(z.value, measured, magnetic.value, _n_charge(basis))
+    response, channels, info = _g0().lookup_response(z.value, measured, magnetic.value, _n_charge(basis))
     info['neighbours'] = [[zn, wt] for zn, wt in info['neighbours']]
     if response is not None:
-        info['min_real_eigenvalue'] = g0.check_response(response)
+        info['min_real_eigenvalue'] = _g0().check_response(response)
         if info['min_real_eigenvalue'] <= 0:
             info['reason'] = f"an eigenvalue with real part {info['min_real_eigenvalue']:.3g}"
             response = None
@@ -225,23 +233,22 @@ def layout_problems(basis, potential_lines, atominfo_lines, nspin, ins):
     :param ins: the run's ``INS``
     """
     natom, lmax = _atominfo_sites(atominfo_lines)
-    mesh_sizes, ns_sizes = g0.read_potential_layout(potential_lines, int(nspin))
+    mesh_sizes, ns_sizes = _g0().read_potential_layout(potential_lines, int(nspin))
     problems = []
     if len(set(lmax)) > 1:
         problems.append(f'LMAX differs between the sites: {lmax}')
-    return problems + g0.check_layout(
-        basis, n_sites=natom, nspin=nspin, mesh_sizes=mesh_sizes, ns_sizes=ns_sizes, lmax=lmax[0], ins=ins
-    )
+    return problems + _g0(
+    ).check_layout(basis, n_sites=natom, nspin=nspin, mesh_sizes=mesh_sizes, ns_sizes=ns_sizes, lmax=lmax[0], ins=ins)
 
 
 def write_g0file(handle, basis, response_node, mixfac, fcm):
     """Write the ``G0FILE`` of one calculation (its ``MIXFAC`` and ``FCM``) to a binary file handle."""
     # ponytail: holds about three (n_vectors, imap) float arrays at once, 0.65 GB for a magnetic copper cluster
-    d, e = g0.g0_vectors(
+    d, e = _g0().g0_vectors(
         basis,
         response_node.get_array('response'),
         mixfac,
         FCM_DEFAULT if fcm is None else fcm,
         channels=response_node.base.attributes.get('channels')
     )
-    g0.write_g0file(handle, d, e)
+    _g0().write_g0file(handle, d, e)

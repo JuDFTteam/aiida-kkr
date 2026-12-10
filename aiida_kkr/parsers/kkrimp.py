@@ -15,7 +15,6 @@ from aiida_kkr.calculations.kkrimp import KkrimpCalculation
 from aiida_kkr.tools.context import open_files_in_context
 from aiida_kkr.tools.dict_util import sanitize_nonfinite, record_nonfinite
 from aiida_kkr.tools.kkrimp_g0 import G0PROJ_FILENAME
-from masci_tools.io.kkrimp_g0 import read_g0proj
 from masci_tools.io.parsers.kkrparser_functions import check_error_category
 from masci_tools.io.parsers.kkrimp_parser_functions import KkrimpParserFunctions
 from pprint import pprint
@@ -165,6 +164,8 @@ class KkrimpParser(Parser):
 
     def _parse_g0proj(self, out_folder, list_of_files, out_dict):
         """Output `out_g0proj` as the ArrayData `g0_projections`; a missing or unreadable file is a warning."""
+        # imported here: released masci-tools versions do not have kkrimp_g0 yet
+        from masci_tools.io.kkrimp_g0 import read_g0proj  # pylint: disable=import-outside-toplevel
         warning = None
         if G0PROJ_FILENAME not in list_of_files:
             warning = f"Warning! File '{G0PROJ_FILENAME}' not found."
