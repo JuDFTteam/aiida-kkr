@@ -15,7 +15,8 @@ from aiida_kkr.calculations.voro import VoronoiCalculation
 from aiida_kkr.workflows.dos import kkr_dos_wc
 from aiida_kkr.tools import find_cluster_radius
 from aiida_kkr.tools.common_workfunctions import (
-    test_and_get_codenode, update_params, update_params_wf, get_inputs_voronoi, get_extra_options
+    test_and_get_codenode, update_params, update_params_wf, get_inputs_voronoi, get_extra_options,
+    kkrparams_dict_without_none
 )
 from aiida_kkr.tools.save_output_nodes import create_out_dict_node
 
@@ -471,7 +472,7 @@ class kkr_startpot_wc(WorkChain):
                 for key, val in self._kkr_default_params[0].items():
                     kkrparams_default.set_value(key, val, silent=True)
                 # create Dict node
-                params = orm.Dict(dict=kkrparams_default.get_dict(drop_none=True))
+                params = orm.Dict(dict=kkrparams_dict_without_none(kkrparams_default))
                 params.label = 'Defaults for KKR parameter node'
                 params.description = f'defaults as defined in kkrparams of version {para_version}'
             #  set last_params accordingly (used below for provenance tracking)
@@ -565,7 +566,7 @@ class kkr_startpot_wc(WorkChain):
                 kkr_para.set_value('EF_SET', self.ctx.ef_set)
                 self.report(f'INFO: setting Fermi level of stating potential to {self.ctx.ef_set}')
 
-            updatenode = orm.Dict(dict=kkr_para.get_dict(drop_none=True))
+            updatenode = orm.Dict(dict=kkrparams_dict_without_none(kkr_para))
             updatenode.description = f'changed values: {update_list}'
             if first_iter:
                 updatenode.label = 'initial params from wf input'

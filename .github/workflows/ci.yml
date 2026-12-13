@@ -94,8 +94,10 @@ jobs:
         # the aiida-core version the archives in tests/data_dir/ were recorded with (#198)
         aiida: [{version: 'aiida-core==2.9.2', name: '2.9.2'}]
         # masci-tools develop fbd6f4e5 (the archives in tests/data_dir/ were re-exported against it, #198) plus the
-        # kkrimp_g0 module of masci-tools PR #261, until that is merged; parameter Dicts are built with
-        # kkrparams.get_dict(drop_none=True), so later kkrparams keys leave their hashes unchanged.
+        # kkrimp_g0 module of masci-tools PR #261, until that is merged. Parameter Dicts built with
+        # kkrparams_dict_without_none leave out unset keys, so a new kkrparams key keeps their hashes; that covers the
+        # KKRimp parameters of kkr_imp_sub_wc. The KKRhost parameters pass through update_params, which writes every
+        # kkrparams key, so a new KKRhost key still changes their hashes and needs the archives re-recorded.
         masci-tools: [{version: 'git+https://github.com/JuDFTteam/masci-tools.git@f37b782537cecd54b7c8ca3680b94e3e2e39142e', name: '-masci-develop'}]
         allowed-to-fail: [false]
 

@@ -9,7 +9,7 @@ from aiida.engine import WorkChain, ToContext, calcfunction
 from aiida.orm import Dict, RemoteData, StructureData, ArrayData, CalcJobNode, Code
 from aiida_kkr.tools.find_parent import get_calc_from_remote, find_parent_structure
 from aiida_kkr.tools.jij_tools import parse_jij_calc, get_sites
-from aiida_kkr.tools.common_workfunctions import test_and_get_codenode, get_parent_paranode, update_params_wf, get_inputs_kkr
+from aiida_kkr.tools.common_workfunctions import test_and_get_codenode, get_parent_paranode, update_params_wf, get_inputs_kkr, kkrparams_dict_without_none
 from aiida_kkr.calculations.kkr import KkrCalculation
 from aiida_kkr.tools.save_output_nodes import create_out_dict_node
 from masci_tools.io.common_functions import get_alat_from_bravais
@@ -217,7 +217,7 @@ class kkr_jij_wc(WorkChain):
 
         # set Jij parameters
         para_jij, runopts = self._get_para_jij(params)
-        updatenode = Dict(para_jij.get_dict(drop_none=True))
+        updatenode = Dict(kkrparams_dict_without_none(para_jij))
         updatenode.label = 'Jij params'
         paranode_jij = update_params_wf(params, updatenode)
         self.ctx.jij_params = paranode_jij

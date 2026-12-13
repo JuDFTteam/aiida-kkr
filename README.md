@@ -56,7 +56,11 @@ $ reentry scan -r aiida
 - For `aiida-core>=1.5,<1.6` make sure to use the requirements specified in `requirements_aiida-core_1.5.txt` (use `pip install -r requirements_aiida-core_1.5.txt aiida-kkr` for the installation to overwrite the aiida-core dependency).
 - Other extras that can be optionally installed with `aiida-kkr` are
   * `pre-commit` which installes the pre-commit hooks that allow style (`yapf`) and static code checking (`pylint`)
-  * `testing` which installs `pytest` and all extension used in the tests
+  * `testing` which installs `pytest` and all extension used in the tests, except `aiida-test-cache`: the workflow
+    tests replay the archives in `tests/data_dir/`, which need `aiida-core==2.9.2` and `aiida-test-cache` from git
+    (its only PyPI release needs `aiida-core<2.6`, and PyPI does not accept a git URL in an extra). Install it as CI
+    does (`.github/workflows/ci.yml`):
+    `pip install "aiida-test-cache @ git+https://github.com/aiidateam/aiida-test-cache.git@2eeca565e571410c5a05343b83b55b49e58a0920"`
   * `docs` which installs `Sphinx` to build the documentation
   * `devtools` which installs tools that might be helpful during development
 
