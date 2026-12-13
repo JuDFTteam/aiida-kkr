@@ -4,8 +4,13 @@
 KkrimpCalculation in dry-run mode on a stored KKRimp run's inputs (Cu host, `export_kkrimp_full`): the file in the
 sandbox, the key in `config.cfg`, the clean-up and the retrieval, the refusals. The workflow's decision to attach the
 operator or run without it, on the same stored nodes with a stand-in for the workflow instance.
+
+The stored run is non-magnetic (NSPIN=1), and the operator supports NSPIN=2 only. The tests that need a fitting operator
+therefore start from the stored potential with each site's spin block doubled and set NSPIN=2 (the dry run never runs
+KKRimp); the stored potential as it is serves as the run that the guard refuses.
 """
 
+import io
 import struct
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +19,7 @@ import numpy as np
 import pytest
 from aiida.common import AttributeDict
 from aiida.engine import run_get_node
-from aiida.orm import ArrayData, Bool, Dict, load_node
+from aiida.orm import ArrayData, Bool, Dict, SinglefileData, load_node
 from masci_tools.io import kkrimp_g0 as g0
 
 from aiida_kkr.calculations.kkrimp import KkrimpCalculation
@@ -35,23 +40,32 @@ def fixture_kkrimp_run(aiida_profile):
     return load_node(KKRIMP_UUID)
 
 
+def _nspin2_potential(calc):
+    """The stored run's NSPIN=1 input potential with each site's block written twice, as an NSPIN=2 potential."""
+    with calc.inputs.impurity_potential.open() as file:
+        lines = file.readlines()
+    starts = [i for i, line in enumerate(lines) if 'exc:' in line] + [len(lines)]
+    doubled = [line for i, j in zip(starts, starts[1:]) for line in lines[i:j] * 2]
+    return SinglefileData(io.BytesIO(''.join(doubled).encode()), filename='potential').store()
+
+
 def _run_layout(calc):
-    """``(natom, lmax, nspin, mesh_sizes, ns_sizes)`` of the stored run's input potential and host write-out."""
+    """``(natom, lmax, mesh_sizes, ns_sizes)`` of the stored run's input potential and host write-out."""
     gf_calc = calc.inputs.host_Greenfunction_folder.base.links.get_incoming(link_label_filter='remote_folder'
                                                                             ).first().node
     with gf_calc.outputs.retrieved.base.repository.open(KkrimpCalculation._KKRFLEX_ATOMINFO) as file:
         natom, lmax = kkrimp_g0._atominfo_sites(file.readlines())
     with calc.inputs.impurity_potential.open() as file:
         lines = file.readlines()
-    nspin = sum('exc:' in line for line in lines) // natom
-    mesh_sizes, ns_sizes = g0.read_potential_layout(lines, nspin)
-    return natom, lmax[0], nspin, mesh_sizes, ns_sizes
+    assert sum('exc:' in line for line in lines) == natom  # NSPIN=1: one block per site
+    mesh_sizes, ns_sizes = g0.read_potential_layout(lines, 1)
+    return natom, lmax[0], mesh_sizes, ns_sizes
 
 
 def _basis_node(calc, lmax_shift=0):
-    """A charge-only basis of two radial functions on the impurity site that fits the stored run (or, with
-    ``lmax_shift``, does not)."""
-    natom, lmax, nspin, mesh_sizes, ns_sizes = _run_layout(calc)
+    """A charge-only NSPIN=2 basis of two radial functions on the impurity site that fits the stored run's sites and
+    meshes, with the potential of :func:`_nspin2_potential` (or, with ``lmax_shift``, does not)."""
+    natom, lmax, mesh_sizes, ns_sizes = _run_layout(calc)
     rng = np.random.default_rng(0)
     q, _ = np.linalg.qr(rng.normal(size=(mesh_sizes[0], 2)))
     basis = g0.G0Basis(
@@ -63,11 +77,11 @@ def _basis_node(calc, lmax_shift=0):
         angular={('imp', 0): np.ones((1, 1))},
         blocks=[('imp', 0)],
         channels=(g0.CHARGE,),
-        nspin=nspin,
+        nspin=2,
         lmax=lmax + lmax_shift
     )
     # a host name of its own, so that the store tests' Cu basis stays the only one of Cu
-    return kkrimp_g0.store_basis(basis, 'Cu-dry-run', f'test-basis-{lmax_shift}')
+    return kkrimp_g0.store_basis(basis, 'Cu-dry-run', f'test-basis-nspin2-{lmax_shift}')
 
 
 def _response_node():
@@ -90,6 +104,7 @@ def _builder(calc, code, parameters, **extra):
 
 
 PARAMS = {'SCFSTEPS': 1, 'IMIX': 0, 'MIXFAC': 0.05}
+PARAMS_NSPIN2 = dict(PARAMS, NSPIN=2)
 
 
 def test_dry_run_writes_g0file(kkrimp_run, kkrimp_local_code):
@@ -97,8 +112,8 @@ def test_dry_run_writes_g0file(kkrimp_run, kkrimp_local_code):
     builder = _builder(
         kkrimp_run,
         kkrimp_local_code,
-        PARAMS,
-        impurity_potential=kkrimp_run.inputs.impurity_potential,
+        PARAMS_NSPIN2,
+        impurity_potential=_nspin2_potential(kkrimp_run),
         g0={
             'basis': basis_node,
             'response': _response_node()
@@ -128,12 +143,20 @@ def test_dry_run_without_g0_is_unchanged(kkrimp_run, kkrimp_local_code):
     assert 'rm -f' not in (folder / '_aiidasubmit.sh').read_text()
 
 
-def test_dry_run_restart_writes_g0file(kkrimp_run, kkrimp_local_code):
-    """a restart from a previous KKRimp run builds the file from the parent's output potential"""
+def test_dry_run_restart_writes_g0file(kkrimp_run, kkrimp_local_code, monkeypatch):
+    """a restart from a previous KKRimp run checks the parent's output potential and writes the file; the parent is
+    NSPIN=1, so the layout check is replaced by one that records the potential it is given"""
+    seen = {}
+
+    def _layout_problems(basis, potential_lines, atominfo_lines, nspin, ins):  # pylint: disable=unused-argument
+        seen['potential'] = potential_lines
+        return []
+
+    monkeypatch.setattr(kkrimp_g0, 'layout_problems', _layout_problems)
     builder = _builder(
         kkrimp_run,
         kkrimp_local_code,
-        PARAMS,
+        PARAMS_NSPIN2,
         parent_calc_folder=kkrimp_run.outputs.remote_folder,
         g0={
             'basis': _basis_node(kkrimp_run),
@@ -141,7 +164,12 @@ def test_dry_run_restart_writes_g0file(kkrimp_run, kkrimp_local_code):
         }
     )
     _, node = run_get_node(builder)
-    assert (Path(node.dry_run_info['folder']) / kkrimp_g0.G0_FILENAME).exists()
+    folder = Path(node.dry_run_info['folder'])
+    assert (folder / kkrimp_g0.G0_FILENAME).exists()
+    # the check saw the sandbox's potential, taken from the parent: one NSPIN=1 block per site
+    with open(folder / KkrimpCalculation._POTENTIAL, encoding='utf-8') as file:
+        assert seen['potential'] == file.readlines()
+    assert sum('exc:' in line for line in seen['potential']) == _run_layout(kkrimp_run)[0]
 
 
 def test_dry_run_refuses(kkrimp_run, kkrimp_local_code):
@@ -149,14 +177,27 @@ def test_dry_run_refuses(kkrimp_run, kkrimp_local_code):
     builder = _builder(
         kkrimp_run,
         kkrimp_local_code,
-        PARAMS,
-        impurity_potential=pot,
+        PARAMS_NSPIN2,
+        impurity_potential=_nspin2_potential(kkrimp_run),
         g0={
             'basis': _basis_node(kkrimp_run, lmax_shift=1),
             'response': _response_node()
         }
     )
     with pytest.raises(Exception, match='does not fit'):
+        run_get_node(builder)
+    # the stored run as it is: NSPIN=1, which the operator does not support
+    builder = _builder(
+        kkrimp_run,
+        kkrimp_local_code,
+        PARAMS,
+        impurity_potential=pot,
+        g0={
+            'basis': _basis_node(kkrimp_run),
+            'response': _response_node()
+        }
+    )
+    with pytest.raises(Exception, match='does not fit.*NSPIN: run 1, basis 2'):
         run_get_node(builder)
     builder = _builder(kkrimp_run, kkrimp_local_code, dict(PARAMS, G0FILE='g0.bin'), impurity_potential=pot)
     with pytest.raises(Exception, match='G0FILE is set by the calculation'):
@@ -183,11 +224,12 @@ def _sub_self(calc, basis_node, response):
     return fake
 
 
-def _calc_inputs(calc):
+def _calc_inputs(calc, nspin2=True):
+    """the inputs of the first KkrimpCalculation: the NSPIN=2 potential and parameters, or the stored NSPIN=1 ones"""
     return {
         'host_Greenfunction_folder': calc.inputs.host_Greenfunction_folder,
-        'impurity_potential': calc.inputs.impurity_potential,
-        'parameters': Dict(PARAMS)
+        'impurity_potential': _nspin2_potential(calc) if nspin2 else calc.inputs.impurity_potential,
+        'parameters': Dict(PARAMS_NSPIN2 if nspin2 else PARAMS)
     }
 
 
@@ -208,6 +250,16 @@ def test_workflow_runs_plain_when_the_basis_does_not_fit(kkrimp_run):
     kkr_imp_sub_wc._attach_g0(fake, inputs)
     assert 'g0' not in inputs and not fake.ctx.g0_info['used'] and fake.ctx.g0_response is None
     assert any('LMAX' in p for p in fake.ctx.g0_info['layout_problems'])
+
+
+def test_workflow_runs_plain_on_nspin1(kkrimp_run):
+    """the stored run as it is (NSPIN=1): the operator supports NSPIN=2 only, so the workflow runs without it"""
+    fake = _sub_self(kkrimp_run, _basis_node(kkrimp_run), _response_node())
+    inputs = _calc_inputs(kkrimp_run, nspin2=False)
+    kkr_imp_sub_wc._attach_g0(fake, inputs)
+    assert 'g0' not in inputs and not fake.ctx.g0_info['used'] and fake.ctx.g0_response is None
+    assert fake.ctx.g0_info['reason'] == 'the basis does not fit the run'
+    assert 'NSPIN: run 1, basis 2' in fake.ctx.g0_info['layout_problems']
 
 
 def _lookup_self(basis_node, responses, zimp, **extra_inputs):
