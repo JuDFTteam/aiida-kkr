@@ -15,6 +15,7 @@ from aiida_kkr.tools.common_workfunctions import (
     update_params_wf,
     get_inputs_kkr,
     get_extra_options,
+    kkrparams_dict_without_none,
 )
 from aiida_kkr.calculations.kkr import KkrCalculation
 from aiida_kkr.calculations.voro import VoronoiCalculation
@@ -380,7 +381,7 @@ Settings for running a LDA+U calculation. The Dict node should be of the form
         except:
             return self.exit_codes.ERROR_DOS_PARAMS_INVALID  # pylint: disable=no-member
 
-        updatenode = orm.Dict(dict=para_check.get_dict())
+        updatenode = orm.Dict(dict=kkrparams_dict_without_none(para_check))
         updatenode.label = label + 'KKRparam_DOS'
         updatenode.description = descr + \
             'KKR parameter node extracted from parent parameters and wf_parameter input node.'

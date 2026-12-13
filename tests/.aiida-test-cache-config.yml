@@ -1,3 +1,6 @@
 archive_cache:
     ignore:
         calcjob_inputs: ['code'] #List of link labels of inputs to ignore in the aiida hash
+        # the scheduler fills in resources (and withmpi) per computer, so archives recorded on a cluster would otherwise
+        # miss on localhost
+        calcjob_attributes: ['resources', 'withmpi']

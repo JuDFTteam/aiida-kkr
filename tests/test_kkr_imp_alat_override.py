@@ -99,3 +99,93 @@ def test_update_params_keeps_alat_override(aiida_profile):
     assert node['alat_override'] == ALAT_GF_OLD
     assert update_params(Dict({'LMAX': 2}), alat_override=ALAT_GF_OLD)['alat_override'] == ALAT_GF_OLD
     assert 'alat_override' not in update_params(Dict({'LMAX': 2}), RMAX=8.0).get_dict()
+
+
+def _flex_self(host_inputcard, extra_params=None, has_parent=True):
+    """stand-in for a kkr_flex_wc instance whose remote_data comes from a host KkrCalculation"""
+    from aiida.common import AttributeDict
+    from aiida.orm import Dict
+
+    host = _gf_calc(host_inputcard)
+    host.pk = 1
+    first = SimpleNamespace(node=host) if has_parent else None
+    remote = SimpleNamespace(
+        base=SimpleNamespace(links=SimpleNamespace(get_incoming=lambda **_: SimpleNamespace(first=lambda: first)))
+    )
+    return SimpleNamespace(
+        inputs=AttributeDict({'remote_data': remote}),
+        ctx=AttributeDict({
+            'input_params_KKR':
+            Dict({
+                'LMAX': 2,
+                'NSPIN': 1,
+                'RMAX': 7.0,
+                'GMAX': 65.0,
+                'RCLUSTZ': 2.3,
+                **(extra_params or {})
+            })
+        }),
+        report=print,
+        exit_codes=SimpleNamespace(),
+    )
+
+
+@pytest.mark.parametrize('constant, expected', [('old', None), ('interim', ALAT_GF_OLD), ('new', ALAT_GF_OLD)])
+def test_flex_takes_alat_of_host(monkeypatch, cu_fcc, constant, expected):
+    """a fresh GF write-out keeps the host run's ALATBASIS, which the host potentials carry, under any constant"""
+    from aiida_kkr.workflows import gf_writeout
+
+    _use_constant(monkeypatch, constant)
+    monkeypatch.setattr(gf_writeout, 'find_parent_structure', lambda _: cu_fcc)
+    fake_self = _flex_self(f'ALATBASIS=      {ALAT_GF_OLD}\n')
+    gf_writeout.kkr_flex_wc.set_params_flex(fake_self)
+    alat_override = fake_self.ctx.flex_kkrparams.get_dict().get('alat_override')
+    # update_params stores the value rounded to 13 digits, far inside KKRimp's tolerance of 1e-11
+    assert alat_override == (None if expected is None else pytest.approx(expected, abs=1e-12))
+
+
+def _flex_alat_override(fake_self):
+    from aiida_kkr.workflows import gf_writeout
+    gf_writeout.kkr_flex_wc.set_params_flex(fake_self)
+    return fake_self.ctx.flex_kkrparams.get_dict().get('alat_override')
+
+
+def test_flex_no_override_with_use_input_alat(monkeypatch, cu_fcc):
+    from aiida_kkr.workflows import gf_writeout
+
+    _use_constant(monkeypatch, 'new')
+    monkeypatch.setattr(gf_writeout, 'find_parent_structure', lambda _: cu_fcc)
+    fake_self = _flex_self(f'ALATBASIS=      {ALAT_GF_OLD}\n', extra_params={'use_input_alat': True})
+    assert _flex_alat_override(fake_self) is None
+
+
+def test_flex_no_override_for_other_lattice_constant(monkeypatch, cu_fcc):
+    """a host ALATBASIS beyond constant round-off (relative 1e-9) is a different lattice, not overwritten"""
+    from aiida_kkr.workflows import gf_writeout
+
+    _use_constant(monkeypatch, 'new')
+    monkeypatch.setattr(gf_writeout, 'find_parent_structure', lambda _: cu_fcc)
+    assert _flex_alat_override(_flex_self(f'ALATBASIS=      {ALAT_GF_OLD * 1.01}\n')) is None
+
+
+def test_flex_no_override_without_parent_calc(monkeypatch, cu_fcc):
+    from aiida_kkr.workflows import gf_writeout
+
+    _use_constant(monkeypatch, 'new')
+    monkeypatch.setattr(gf_writeout, 'find_parent_structure', lambda _: cu_fcc)
+    assert _flex_alat_override(_flex_self(f'ALATBASIS=      {ALAT_GF_OLD}\n', has_parent=False)) is None
+
+
+def test_flex_no_override_when_structure_not_found(monkeypatch, aiida_profile):
+    from aiida_kkr.workflows import gf_writeout
+
+    def no_structure(_):
+        raise ValueError('structure not found')
+
+    _use_constant(monkeypatch, 'new')
+    monkeypatch.setattr(gf_writeout, 'find_parent_structure', no_structure)
+    reports = []
+    fake_self = _flex_self(f'ALATBASIS=      {ALAT_GF_OLD}\n')
+    fake_self.report = reports.append
+    assert _flex_alat_override(fake_self) is None
+    assert any('host structure not found' in line for line in reports)

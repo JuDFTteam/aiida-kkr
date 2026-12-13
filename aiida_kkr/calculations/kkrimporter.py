@@ -12,6 +12,7 @@ from aiida.orm import RemoteData, Dict, StructureData
 #from aiida.common.datastructures import calc_states
 #from aiida.common.links import LinkType
 from .kkr import KkrCalculation
+from ..tools.common_workfunctions import kkrparams_dict_without_none
 #from masci_tools.io.kkr_params import kkrparams
 #from aiida_kkr.tools.common_workfunctions import structure_from_params
 
@@ -178,7 +179,7 @@ class KkrImporterCalculation(KkrCalculation):
             parameters.read_keywords_from_inputcard(inputcard=local_path)
 
             # Create Dict node based on the namelist and link as input.
-            aiida_parameters = Dict(dict=parameters.get_dict())
+            aiida_parameters = Dict(dict=kkrparams_dict_without_none(parameters))
             self.use_parameters(aiida_parameters)
 
             # Create a StructureData node from inputs

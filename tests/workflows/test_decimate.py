@@ -4,6 +4,7 @@ import numpy as np
 from aiida.orm import load_node, Dict, load_group, KpointsData
 from aiida.engine import run_get_node
 from aiida_kkr.workflows import kkr_decimation_wc
+from ..dbsetup import queuename
 from ..conftest import import_with_migration
 from ..conftest import voronoi_local_code, kkrhost_local_code, test_dir, data_dir, import_with_migration
 
@@ -15,7 +16,7 @@ def get_builder(dosmode, kkrhost_local_code, voronoi_local_code):
 
     # set computer options
     options = {
-        'queue_name': '',
+        'queue_name': queuename,
         'resources': {
             'num_machines': 1
         },
@@ -39,7 +40,11 @@ def get_builder(dosmode, kkrhost_local_code, voronoi_local_code):
     settings['dos_params'] = {'emin_EF': -5.0, 'emax_EF': 3.0, 'nepts': 1, 'tempr': 200, 'kmesh': [5, 5, 5]}
     builder.wf_parameters = Dict(dict=settings)
     # decrease cluster radius for faster results
-    builder.calc_parameters = Dict(dict(RCLUSTZ=2.0))
+    # a KKRhost MPI build writes lmdos.*.dat only with LMDOS (a serial build always does)
+    calc_parameters = dict(RCLUSTZ=2.0)
+    if dosmode:
+        calc_parameters['RUNOPT'] = ['LMDOS']
+    builder.calc_parameters = Dict(calc_parameters)
 
     return builder
 

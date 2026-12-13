@@ -13,6 +13,7 @@ def test_eos_wc_Cu_simple(aiida_profile_clean, voronoi_local_code, kkrhost_local
     """
     from aiida.orm import Code, load_node, Dict, StructureData
     from masci_tools.io.kkr_params import kkrparams
+    from aiida_kkr.tools.common_workfunctions import kkrparams_dict_without_none
     from aiida_kkr.workflows.eos import kkr_eos_wc
     from pprint import pprint
     from numpy import array
@@ -48,7 +49,7 @@ def test_eos_wc_Cu_simple(aiida_profile_clean, voronoi_local_code, kkrhost_local
     options = Dict(options)
 
     # Finally we use the kkrparams class to prepare a valid set of KKR parameters that are stored as a Dict object for the use in aiida
-    ParaNode = Dict(kkrparams(LMAX=2, RMAX=7, GMAX=65, NSPIN=1).get_dict())
+    ParaNode = Dict(kkrparams_dict_without_none(kkrparams(LMAX=2, RMAX=7, GMAX=65, NSPIN=1)))
 
     label = 'KKR-eos for Cu bulk'
     descr = 'KKR equation of states for Cu bulk'

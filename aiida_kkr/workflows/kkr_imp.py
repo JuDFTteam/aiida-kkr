@@ -16,7 +16,7 @@ from aiida_kkr.workflows.voro_start import kkr_startpot_wc
 from aiida_kkr.workflows.kkr_imp_sub import kkr_imp_sub_wc
 import numpy as np
 from aiida_kkr.tools.save_output_nodes import create_out_dict_node
-from aiida_kkr.tools.common_workfunctions import get_extra_options
+from aiida_kkr.tools.common_workfunctions import get_extra_options, get_alat_override
 
 __copyright__ = (u'Copyright (c), 2017, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
@@ -945,25 +945,3 @@ def change_struc_imp_aux_wf(struc, imp_info):  # Note: works for single imp at c
         isite += 1
 
     return new_struc
-
-
-def get_alat_override(gf_calc, structure):
-    """
-    Return the ALATBASIS of the host GF write-out calculation if it differs from the alat a new
-    inputcard would get for `structure` (by more than KKRimp's tolerance of 1e-11), else None.
-    """
-    import re
-    from masci_tools.io.common_functions import get_Ang2aBohr, get_alat_from_bravais
-
-    try:
-        inputcard = gf_calc.base.repository.get_object_content('inputcard')
-    except (FileNotFoundError, OSError):
-        return None
-    match = re.search(r'^\s*ALATBASIS\s*=\s*(\S+)', inputcard, re.MULTILINE)
-    if match is None:
-        return None
-    alat_gf = float(match.group(1))
-    alat_new = get_alat_from_bravais(np.array(structure.cell) * get_Ang2aBohr(), is3D=structure.pbc[2])
-    if abs(alat_gf - alat_new) <= 1e-11:
-        return None
-    return alat_gf
