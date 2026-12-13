@@ -24,7 +24,7 @@ import numpy as np
 __copyright__ = (u'Copyright (c), 2018, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
 __license__ = 'MIT license, see LICENSE.txt file'
-__version__ = '0.11.0'
+__version__ = '0.11.1'
 __contributors__ = (u'Philipp Rüßmann', u'Fabian Bertoldo')
 
 #TODO: implement 'ilayer_center' consistency check
@@ -622,6 +622,8 @@ and kept out of the repository; the calculation deletes it on the remote after K
         The basis is first compared with the sandbox's potential and `kkrflex_atominfo`, the files whose layout KKRimp's
         mixer uses; KKRimp stops on a file that does not fit, so a mismatch fails the submission instead.
         """
+        if params_kkrimp.get_value('MIXFAC') is None:
+            raise InputValidationError('the `g0` inputs need MIXFAC in the parameters: the G0FILE is built for it')
         basis_node, response_node = self._g0_inputs()
         basis = kkrimp_g0.basis_from_node(basis_node)
         with tempfolder.open(self._POTENTIAL, u'r') as file:

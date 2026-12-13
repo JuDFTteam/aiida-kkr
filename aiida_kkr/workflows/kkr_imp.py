@@ -21,7 +21,7 @@ from aiida_kkr.tools.common_workfunctions import get_extra_options, get_alat_ove
 __copyright__ = (u'Copyright (c), 2017, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
 __license__ = 'MIT license, see LICENSE.txt file'
-__version__ = '0.11.0'
+__version__ = '0.11.1'
 __contributors__ = (u'Fabian Bertoldo', u'Philipp Rüßmann')
 #TODO: generalize workflow to multiple impurities
 #TODO: add additional checks for the input
@@ -907,7 +907,7 @@ class kkr_imp_wc(WorkChain):
                 self.out('g0_info', self.ctx.kkrimp_scf_sub.outputs.g0_info)
 
             # print final message before exiting
-            self.report('INFO: created 3 output nodes for the KKR impurity workflow.')
+            self.report('INFO: created the output nodes of the KKR impurity workflow.')
             self.report(
                 '\n'
                 '|------------------------------------------------------------------------------------------------------------------|\n'

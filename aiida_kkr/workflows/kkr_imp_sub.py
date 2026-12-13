@@ -19,7 +19,7 @@ from aiida_kkr.tools import kkrimp_g0
 __copyright__ = (u'Copyright (c), 2017, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
 __license__ = 'MIT license, see LICENSE.txt file'
-__version__ = '0.13.0'
+__version__ = '0.13.1'
 __contributors__ = (u'Fabian Bertoldo', u'Philipp Ruessmann', u'David Antognini Silva')
 
 #TODO: work on return results function
@@ -487,14 +487,18 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
         responses = dict(g0_inputs.get('responses', {}))
         host = basis.base.attributes.get('host')
         other_hosts = {node.base.attributes.get('host') for node in responses.values()} - {host}
-        zimp = self._g0_zimp()
+        other_basis = kkrimp_g0.responses_on_other_basis(basis, responses)
+        # a start from kkrimp_remote may come without impurity_info and remote_data
+        zimp = None if 'kkrimp_remote' in self.inputs else self._g0_zimp()
         reason = None
         if 'kkrimp_remote' in self.inputs:
             reason = 'a start from kkrimp_remote is not supported'
         elif zimp is None:
-            reason = 'not a single impurity'
+            reason = 'not a single impurity, or no impurity_info found'
         elif other_hosts:
             reason = f'responses of host {sorted(other_hosts)}, the basis is of {host}'
+        elif other_basis:
+            reason = f'responses {other_basis} were measured on another basis'
         if reason is not None:
             self.ctx.g0_info = {'used': False, 'reason': reason}
         else:
@@ -504,12 +508,16 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
         self.report(f'INFO: starting inverse Jacobian: {self.ctx.g0_info}')
 
     def _g0_zimp(self):
-        """The impurity's atomic number, or None for more than one impurity."""
+        """The impurity's atomic number, or None for more than one impurity or when no impurity_info is found."""
         if 'impurity_info' in self.inputs:
             imp_info = self.inputs.impurity_info
         else:
-            gf_calc = self.inputs.remote_data.base.links.get_incoming(link_label_filter='remote_folder').first().node
-            imp_info = gf_calc.inputs.impurity_info
+            link = None
+            if 'remote_data' in self.inputs:
+                link = self.inputs.remote_data.base.links.get_incoming(link_label_filter='remote_folder').first()
+            if link is None or 'impurity_info' not in link.node.inputs:
+                return None
+            imp_info = link.node.inputs.impurity_info
         zimp = imp_info.get_dict().get('Zimp')
         if isinstance(zimp, list):
             zimp = zimp[0] if len(zimp) == 1 else None
@@ -541,6 +549,11 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
         # as KkrimpCalculation sets them: from the host, overwritten by the KKRimp parameters
         settings = {key: gf_calc.inputs.parameters.get_dict().get(key) for key in ('NSPIN', 'INS')}
         settings.update({k: v for k, v in inputs['parameters'].get_dict().items() if k in settings and v is not None})
+        kshape = gf_calc.inputs.parameters.get_dict().get('KSHAPE')
+        if settings['INS'] is None and kshape is not None:
+            # the host inputcard then holds INS = KSHAPE // 2 (kkrparams' consistency check); unset values are
+            # defaulted by layout_problems
+            settings['INS'] = kshape // 2
         return kkrimp_g0.layout_problems(
             kkrimp_g0.basis_from_node(self.inputs.g0.basis), potential_lines, atominfo_lines, settings['NSPIN'],
             settings['INS']

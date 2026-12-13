@@ -18,11 +18,12 @@ import numpy as np
 from aiida.engine import calcfunction
 from aiida.orm import ArrayData, Dict, Group, QueryBuilder
 from masci_tools.io.common_functions import search_string
+from masci_tools.io.kkr_params import kkrparams
 
 __copyright__ = (u'Copyright (c), 2026, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
 __license__ = 'MIT license, see LICENSE.txt file'
-__version__ = '0.1.1'
+__version__ = '0.1.2'
 
 G0_FILENAME = 'g0.bin'
 G0PROJ_FILENAME = 'out_g0proj'
@@ -187,6 +188,9 @@ def lookup_g0_response(z, magnetic, basis, **responses):
     for label, node in responses.items():
         if node.base.attributes.get('host') != host:
             raise ValueError(f"response {label} is of host {node.base.attributes.get('host')}, the basis of {host}")
+    other_basis = responses_on_other_basis(basis, responses)
+    if other_basis:
+        raise ValueError(f'responses {other_basis} were measured on another basis than {basis.uuid}')
     measured = [{
         'z': node.base.attributes.get('z'),
         'response': node.get_array('response'),
@@ -195,10 +199,15 @@ def lookup_g0_response(z, magnetic, basis, **responses):
     } for node in responses.values()]
     response, channels, info = _g0().lookup_response(z.value, measured, magnetic.value, _n_charge(basis))
     info['neighbours'] = [[zn, wt] for zn, wt in info['neighbours']]
+    if response is not None and not np.isfinite(response).all():
+        # the eigenvalue check cannot take it, and a NaN cannot be stored in the info Dict
+        info['reason'] = 'the response has non-finite entries'
+        response = None
     if response is not None:
-        info['min_real_eigenvalue'] = _g0().check_response(response)
-        if info['min_real_eigenvalue'] <= 0:
-            info['reason'] = f"an eigenvalue with real part {info['min_real_eigenvalue']:.3g}"
+        min_eig = _g0().check_response(response)
+        info['min_real_eigenvalue'] = min_eig if np.isfinite(min_eig) else None
+        if not np.isfinite(min_eig) or min_eig <= 0:
+            info['reason'] = f'an eigenvalue with real part {min_eig:.3g}'
             response = None
     info['used'] = response is not None
     info['metric'] = METRIC
@@ -210,6 +219,14 @@ def lookup_g0_response(z, magnetic, basis, **responses):
         node.base.attributes.set('z', z.value)
         out['response'] = node
     return out
+
+
+def responses_on_other_basis(basis, responses):
+    """The labels of the ``responses`` not measured on ``basis``, sorted; a response without a ``basis_uuid`` counts
+    as measured on another basis, since nothing ties it to this one."""
+    return sorted(
+        label for label, node in responses.items() if node.base.attributes.get('basis_uuid', None) != basis.uuid
+    )
 
 
 # --------------------------------------------------------------------------------------------- the file
@@ -229,9 +246,13 @@ def layout_problems(basis, potential_lines, atominfo_lines, nspin, ins):
     :param basis: :class:`masci_tools.io.kkrimp_g0.G0Basis`
     :param potential_lines: the lines of the run's input potential
     :param atominfo_lines: the lines of the run's ``kkrflex_atominfo``
-    :param nspin: the run's ``NSPIN``
-    :param ins: the run's ``INS``
+    :param nspin: the run's ``NSPIN``; ``None`` (not in ``config.cfg``) is KKRimp's default, 2
+    :param ins: the run's ``INS``; ``None`` (not in ``config.cfg``) is KKRimp's default, 1
     """
+    # KKRimp's defaults (type_config.f90) are those of kkrparams
+    defaults = kkrparams.get_KKRcalc_parameter_defaults(silent=True)[0]
+    nspin = defaults['NSPIN'] if nspin is None else nspin
+    ins = defaults['INS'] if ins is None else ins
     natom, lmax = _atominfo_sites(atominfo_lines)
     mesh_sizes, ns_sizes = _g0().read_potential_layout(potential_lines, int(nspin))
     problems = []

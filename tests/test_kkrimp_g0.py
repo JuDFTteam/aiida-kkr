@@ -1,12 +1,18 @@
 #!/usr/bin/env python
 """Tests for aiida_kkr.tools.kkrimp_g0: the store, the lookup calcfunction, the layout guard and the file writer."""
 
+import io
+import struct
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
-from aiida.orm import Bool, Int
+from aiida.common.exceptions import InputValidationError
+from aiida.orm import ArrayData, Bool, FolderData, Int
 from masci_tools.io import kkrimp_g0 as g0
 
-from aiida_kkr.calculations.kkrimp import _validate_g0
+from aiida_kkr.calculations.kkrimp import KkrimpCalculation, _validate_g0
+from aiida_kkr.parsers.kkrimp import KkrimpParser
 from aiida_kkr.tools import kkrimp_g0
 
 N_MESH, K_NS = 12, 7  # 12 radial points, non-spherical channels from index 7 on
@@ -141,3 +147,57 @@ def test_validate_g0():
     assert _validate_g0({}, None) is None
     assert _validate_g0({'basis': 1, 'response': 2}, None) is None
     assert 'both' in _validate_g0({'basis': 1}, None)
+
+
+def test_lookup_refuses_another_basis(aiida_profile):
+    """a response measured on another basis of the same host is refused (the function body, no daemon needed)"""
+    # a host name of its own, so that select_basis('Cu') stays unique for the other tests
+    basis, other = (kkrimp_g0.store_basis(_basis(), 'Cu-two-bases', f'sha-basis-{i}') for i in (1, 2))
+    n = _basis().n_columns((g0.CHARGE,))
+    resp = kkrimp_g0.store_response(_response(n, 1.0), z=28, magnetic=False, basis=other, source_checksum='sha-28-two')
+    assert kkrimp_g0.responses_on_other_basis(basis, {'z28': resp}) == ['z28']
+    assert not kkrimp_g0.responses_on_other_basis(other, {'z28': resp})
+    assert kkrimp_g0.responses_on_other_basis(basis, {'z1': ArrayData()}) == ['z1']  # no basis_uuid
+    with pytest.raises(ValueError, match='another basis'):
+        kkrimp_g0.lookup_g0_response.__wrapped__(Int(29), Bool(False), basis, z28=resp)
+
+
+def test_lookup_flags_nonfinite_response(store):
+    n = _basis().n_columns((g0.CHARGE,))
+    nan = kkrimp_g0.store_response(
+        np.full((n, n), np.nan), z=29, magnetic=False, basis=store, source_checksum='sha-29-nan'
+    )
+    result = kkrimp_g0.lookup_g0_response.__wrapped__(Int(28), Bool(False), store, z29=nan)
+    info = result['info'].get_dict()
+    assert 'response' not in result and not info['used'] and 'non-finite' in info['reason']
+    assert 'min_real_eigenvalue' not in info
+
+
+def test_layout_problems_defaults_nspin_ins():
+    """NSPIN and INS missing from the parameters take KKRimp's defaults, 2 and 1"""
+    basis = _basis()
+    pot = _potential(N_MESH, N_MESH - K_NS, 6)
+    assert not kkrimp_g0.layout_problems(basis, pot, _atominfo([2, 2, 2]), nspin=None, ins=None)
+    assert kkrimp_g0.layout_problems(basis, pot, _atominfo([2, 2, 2]), None,
+                                     0) == kkrimp_g0.layout_problems(basis, pot, _atominfo([2, 2, 2]), 2, 0)
+
+
+def test_write_g0file_needs_mixfac():
+    from masci_tools.io.kkr_params import kkrparams
+    with pytest.raises(InputValidationError, match='MIXFAC'):
+        KkrimpCalculation._write_g0file(None, None, kkrparams(params_type='kkrimp'))
+
+
+@pytest.mark.parametrize('error', [struct.error('unpack requires a buffer'), EOFError('truncated')])
+def test_parse_g0proj_unreadable_is_a_warning(aiida_profile, monkeypatch, error):
+
+    def _raise(handle):
+        raise error
+
+    monkeypatch.setattr(g0, 'read_g0proj', _raise)
+    folder = FolderData()
+    folder.base.repository.put_object_from_filelike(io.BytesIO(b'\x01\x00'), kkrimp_g0.G0PROJ_FILENAME)
+    fake = SimpleNamespace(out=lambda *args: pytest.fail('no output for an unreadable file'))
+    out_dict = {}
+    KkrimpParser._parse_g0proj(fake, folder, [kkrimp_g0.G0PROJ_FILENAME], out_dict)
+    assert 'not readable' in out_dict['parser_warnings'][0]

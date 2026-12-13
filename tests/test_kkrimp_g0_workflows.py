@@ -260,3 +260,85 @@ def test_g0_ports():
     assert _validate_g0({}, None) is None
     assert 'required' in _validate_g0({'basis': 1}, None)
     assert _validate_g0({'basis': 1, 'magnetic': 2}, None) is None
+
+
+def _bare_lookup_self(basis_node, responses, **inputs):
+    """stand-in for a kkr_imp_sub_wc instance with only the given inputs besides `g0`"""
+    fake = _lookup_self(basis_node, responses, 29)
+    del fake.inputs['impurity_info']
+    fake.inputs.update(inputs)
+    return fake
+
+
+def test_workflow_lookup_flags_without_calling_it(aiida_profile):
+    """the cases flagged before the lookup: no impurity_info found, a kkrimp_remote start, another basis"""
+    basis_node = ArrayData()
+    basis_node.base.attributes.set('host', 'Cu-flags')
+    on_basis, on_other = ArrayData(), ArrayData()
+    for node, uuid in ((on_basis, basis_node.uuid), (on_other, 'another-uuid')):
+        node.base.attributes.set_many({'host': 'Cu-flags', 'basis_uuid': uuid})
+    for fake, reason in (
+        (_bare_lookup_self(basis_node, {}), 'no impurity_info found'),
+        (_bare_lookup_self(basis_node, {}, kkrimp_remote=object()), 'kkrimp_remote'),
+        (_lookup_self(basis_node, {
+            'z28': on_basis,
+            'z30': on_other
+        }, 29), "['z30'] were measured on another basis"),
+    ):
+        kkr_imp_sub_wc.lookup_g0(fake)
+        assert not fake.ctx.g0_info['used'] and reason in fake.ctx.g0_info['reason'] and fake.ctx.g0_response is None
+
+
+@pytest.mark.parametrize(('host', 'kkrimp', 'expected'), [
+    ({}, {}, (None, None)),
+    ({
+        'NSPIN': 1,
+        'KSHAPE': 0
+    }, {}, (1, 0)),
+    ({
+        'NSPIN': 1,
+        'INS': 1
+    }, {
+        'NSPIN': 2
+    }, (2, 1)),
+])
+def test_workflow_layout_settings(monkeypatch, host, kkrimp, expected):
+    """NSPIN and INS for the layout check: host parameters, then the KKRimp ones; INS from KSHAPE when only that is
+    given; unset values go to layout_problems as None, which takes KKRimp's defaults"""
+    seen = {}
+    monkeypatch.setattr(kkrimp_g0, 'basis_from_node', lambda node: None)
+    monkeypatch.setattr(kkrimp_g0, 'layout_problems', lambda b, p, a, nspin, ins: seen.update(v=(nspin, ins)) or [])
+    gf_calc = SimpleNamespace(
+        inputs=SimpleNamespace(parameters=SimpleNamespace(get_dict=lambda: host)),
+        outputs=SimpleNamespace(
+            retrieved=SimpleNamespace(base=SimpleNamespace(repository=SimpleNamespace(open=lambda name: _Open())))
+        )
+    )
+    folder = SimpleNamespace(
+        base=SimpleNamespace(
+            links=SimpleNamespace(
+                get_incoming=lambda **kwargs: SimpleNamespace(first=lambda: SimpleNamespace(node=gf_calc))
+            )
+        )
+    )
+    inputs = {
+        'host_Greenfunction_folder': folder,
+        'impurity_potential': SimpleNamespace(open=_Open),
+        'parameters': SimpleNamespace(get_dict=lambda: kkrimp)
+    }
+    fake = SimpleNamespace(inputs=AttributeDict({'g0': AttributeDict({'basis': None})}))
+    assert kkr_imp_sub_wc._g0_layout_problems(fake, inputs) == []
+    assert seen['v'] == expected
+
+
+class _Open:
+    """a file context that reads as empty"""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def readlines(self):
+        return []

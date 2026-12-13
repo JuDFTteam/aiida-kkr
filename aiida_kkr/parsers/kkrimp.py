@@ -7,6 +7,7 @@ all errors and warnings and show them to the user.
 
 import tarfile
 import os
+import struct
 from aiida import __version__ as aiida_core_version
 from aiida.orm import ArrayData, Dict, CalcJobNode
 from aiida.common.exceptions import InputValidationError, NotExistent, NotExistentAttributeError
@@ -23,7 +24,7 @@ from contextlib import ExitStack
 __copyright__ = (u'Copyright (c), 2018, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
 __license__ = 'MIT license, see LICENSE.txt file'
-__version__ = '0.8.0'
+__version__ = '0.8.1'
 __contributors__ = (u'Philipp Rüßmann', u'Raffaele Aliberti')
 
 
@@ -173,7 +174,7 @@ class KkrimpParser(Parser):
             try:
                 with out_folder.base.repository.open(G0PROJ_FILENAME, 'rb') as handle:
                     proj = read_g0proj(handle)
-            except ValueError as err:
+            except (ValueError, struct.error, EOFError) as err:
                 warning = f'Warning! {G0PROJ_FILENAME} not readable: {err}'
             else:
                 node = ArrayData()
