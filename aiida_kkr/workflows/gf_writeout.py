@@ -395,7 +395,7 @@ class kkr_flex_wc(WorkChain):
                 alat_host = None
             if alat_host is not None:
                 self.report(f'INFO: use ALATBASIS={alat_host} of the host calculation (pk {host_calc.pk})')
-                paranode_flex = update_params_wf(paranode_flex, Dict({'alat_override': alat_host, 'add_direct': True}))
+                paranode_flex = update_params_wf(paranode_flex, Dict({'alat_override': alat_host}))
         self.ctx.flex_kkrparams = paranode_flex
         self.ctx.flex_runopt = runopt
 
