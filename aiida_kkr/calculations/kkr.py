@@ -463,7 +463,7 @@ Settings for running a LDA+U calculation. The Dict node should be of the form
             #self.logger.info("Checking {} {}".format(key, value))
             if value is not None:
                 if key in self._do_never_modify:
-                    oldvalue = parent_inp_dict[key]
+                    oldvalue = parent_inp_dict.get(key)
                     try:
                         if oldvalue is None and key in __kkr_default_params__:
                             oldvalue = __kkr_default_params__.get(key)

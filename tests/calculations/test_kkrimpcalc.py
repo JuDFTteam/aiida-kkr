@@ -59,6 +59,7 @@ class Test_kkrimp_calculation(object):
         """
         from aiida.orm import Code, load_node, Dict
         from masci_tools.io.kkr_params import kkrparams
+        from aiida_kkr.tools.common_workfunctions import kkrparams_dict_without_none
         from aiida_kkr.calculations.kkrimp import KkrimpCalculation
 
         # first load from imported calculation
@@ -71,7 +72,7 @@ class Test_kkrimp_calculation(object):
         kkrimp_params = kkrparams(params_type='kkrimp')
         kkrimp_params.set_multiple_values(SCFSTEPS=1, IMIX=0, MIXFAC=0.05)
         # without the unset keys, so that a new kkrparams key leaves the hash, and the archive's cache hit, unchanged
-        ParamsKKRimp = Dict(kkrimp_params.get_dict(drop_none=True))
+        ParamsKKRimp = Dict(kkrparams_dict_without_none(kkrimp_params))
 
         # create new KKRimp calculation
         options = {'resources': {'num_machines': 1, 'tot_num_mpiprocs': 1}, 'queue_name': queuename}

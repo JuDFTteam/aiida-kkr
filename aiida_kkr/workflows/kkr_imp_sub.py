@@ -13,7 +13,7 @@ from aiida_kkr.calculations.kkrimp import KkrimpCalculation
 from numpy import array
 import tarfile, os
 from aiida_kkr.tools.save_output_nodes import create_out_dict_node
-from aiida_kkr.tools.common_workfunctions import get_extra_options
+from aiida_kkr.tools.common_workfunctions import get_extra_options, kkrparams_dict_without_none
 
 __copyright__ = (u'Copyright (c), 2017, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
@@ -47,11 +47,14 @@ class kkr_imp_sub_wc(WorkChain):
 
     wf_parameters['pot_ns_cutoff_factor_simple_mixing'] (default 0.1; None switches it off): the simple-mixing calculations
     get POT_NS_CUTOFF = POT_NS_WRITE_CUTOFF = factor * convergence_criterion, so that they neither
-    zero nor drop non-spherical channels at their loose QBOUND; the Anderson/Broyden calculations get KKRimp's defaults
-    (0.1*QBOUND, QBOUND) explicitly, since a restart from a remote folder would otherwise inherit the simple-mixing values.
+    zero nor drop non-spherical channels at their loose QBOUND; the Anderson/Broyden calculations get
+    0.1*convergence_criterion and convergence_criterion explicitly (KKRimp's defaults 0.1*QBOUND, QBOUND for their
+    QBOUND = convergence_criterion, unless params_overwrite sets another QBOUND), since a restart from a remote folder
+    would otherwise inherit the simple-mixing values.
     POT_NS_WRITE_CUTOFF needs a KKRimp built from jukkr develop >= 56597657; older binaries ignore it, but they do read
-    POT_NS_CUTOFF, so on them the setting changes the in-memory cut only. Needs masci-tools >= 4d0ce153. Values given
-    for these keys in params_overwrite win, on every calculation.
+    POT_NS_CUTOFF, so on them the setting changes the in-memory cut only. A masci-tools older than 4d0ce153 lacks the
+    POT_NS_WRITE_CUTOFF key; the setting is then switched off, with a warning in the report. Values given for these keys
+    in params_overwrite win, on every calculation.
 
     :return workflow_info: (Dict), Information of workflow results
                                    like success, last result node, list with
@@ -84,7 +87,7 @@ class kkr_imp_sub_wc(WorkChain):
         'aggrmix': 0.01,  # mixing factor of aggressive mixing
         'broyden-number': 20,  # number of potentials to 'remember' for Broyden's mixing
         'nsimplemixfirst': 0,  # number of simple mixing step at the beginning of Broyden mixing
-        # None (off) or a factor (suggested 0.1): the simple-mixing calculations get
+        # a factor (default 0.1) or None (off): the simple-mixing calculations get
         # POT_NS_CUTOFF = POT_NS_WRITE_CUTOFF = factor * convergence_criterion, see the class docstring
         'pot_ns_cutoff_factor_simple_mixing': 0.1,
         'mag_init': False,  # initialize and converge magnetic calculation
@@ -308,9 +311,12 @@ class kkr_imp_sub_wc(WorkChain):
         )
         if self.ctx.pot_ns_cutoff_factor is not None:
             if 'POT_NS_WRITE_CUTOFF' not in kkrparams(params_type='kkrimp').get_dict():
-                raise ValueError(
-                    'pot_ns_cutoff_factor_simple_mixing needs masci-tools with the POT_NS_WRITE_CUTOFF key (>= 4d0ce153)'
+                self.report(
+                    'WARNING: pot_ns_cutoff_factor_simple_mixing is switched off: it needs masci-tools with the '
+                    'POT_NS_WRITE_CUTOFF key (>= 4d0ce153)'
                 )
+                self.ctx.pot_ns_cutoff_factor = None
+        if self.ctx.pot_ns_cutoff_factor is not None:
             self.report(
                 'INFO: simple-mixing calculations get POT_NS_CUTOFF = POT_NS_WRITE_CUTOFF = '
                 f'{self.ctx.pot_ns_cutoff_factor * self.ctx.convergence_criterion} '
@@ -743,7 +749,7 @@ class kkr_imp_sub_wc(WorkChain):
             # step 3:
             message = f'INFO: update parameters to: {para_check.get_set_values()}'
             self.report(message)
-            updatenode = Dict(para_check.get_dict(drop_none=True))
+            updatenode = Dict(kkrparams_dict_without_none(para_check))
             updatenode.label = label
             updatenode.description = description
             paranode_new = updatenode  #update_params_wf(self.ctx.last_params, updatenode)
@@ -1064,8 +1070,10 @@ class kkr_imp_sub_wc(WorkChain):
     def _pot_ns_cutoffs(self, simple_mixing):
         """
         POT_NS_CUTOFF and POT_NS_WRITE_CUTOFF for the next calculation if pot_ns_cutoff_factor_simple_mixing is set:
-        factor*convergence_criterion for simple mixing, KKRimp's defaults (0.1*QBOUND, QBOUND) otherwise. The defaults
-        are set explicitly because a calculation restarted from a remote folder inherits its parent's parameters.
+        factor*convergence_criterion for simple mixing, 0.1*convergence_criterion and convergence_criterion otherwise,
+        which are KKRimp's defaults (0.1*QBOUND, QBOUND) for these calculations' QBOUND = convergence_criterion unless
+        params_overwrite sets another QBOUND. They are set explicitly because a calculation restarted from a remote
+        folder inherits its parent's parameters.
         """
         if self.ctx.pot_ns_cutoff_factor is None:
             return {}

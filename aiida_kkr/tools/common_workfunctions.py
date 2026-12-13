@@ -953,3 +953,16 @@ def get_alat_override(gf_calc, structure):
     if abs(alat_gf - alat_new) <= 1e-11:
         return None
     return alat_gf
+
+
+def kkrparams_dict_without_none(params):
+    """
+    The values of a kkrparams instance without the unset (None) ones, as ``params.get_dict(drop_none=True)``.
+
+    A Dict node built from it keeps its hash when masci-tools adds new kkrparams keys. Released masci-tools versions
+    do not have the ``drop_none`` argument yet, so the None values are filtered here in that case (same result).
+    """
+    import inspect
+    if 'drop_none' in inspect.signature(params.get_dict).parameters:
+        return params.get_dict(drop_none=True)
+    return {key: val for key, val in params.get_dict().items() if val is not None}

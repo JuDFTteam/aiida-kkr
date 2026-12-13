@@ -8,7 +8,7 @@ also known as Bloch spectral function.
 from aiida.orm import Code, Dict, RemoteData, StructureData, Float, Str, WorkChainNode, load_node, CalcJobNode, ArrayData, KpointsData
 from aiida.engine import WorkChain, ToContext, calcfunction
 from aiida.tools.data.array.kpoints import get_explicit_kpoints_path
-from aiida_kkr.tools.common_workfunctions import test_and_get_codenode, get_parent_paranode, update_params_wf, get_inputs_kkr, get_extra_options
+from aiida_kkr.tools.common_workfunctions import test_and_get_codenode, get_parent_paranode, update_params_wf, get_inputs_kkr, get_extra_options, kkrparams_dict_without_none
 from aiida_kkr.calculations.kkr import KkrCalculation
 from aiida_kkr.calculations.voro import VoronoiCalculation
 from aiida_kkr.tools.save_output_nodes import create_out_dict_node
@@ -412,7 +412,7 @@ Settings for running a LDA+U calculation. The Dict node should be of the form
             NPOL=0,
         )
 
-        updatenode = Dict(para_check.get_dict(drop_none=True))
+        updatenode = Dict(kkrparams_dict_without_none(para_check))
         updatenode.label = label + 'KKRparam_BS'
         updatenode.description = 'KKR parameter node extracted from remote_folder' + descr + ' as well as wf_parameter input node.'
 
