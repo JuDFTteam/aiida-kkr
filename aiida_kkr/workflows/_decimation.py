@@ -802,8 +802,13 @@ def _overwrite_params(params, params_overwrite, skip_runopt):
         return
     for k, v in params_overwrite.get_dict().items():
         if k == 'RUNOPT' and v is not None:
-            own = params.get_value('RUNOPT') or []
-            v = own + [opt for opt in v if opt not in own and opt != skip_runopt]
+            # options are compared without their fixed-width padding and case-insensitively
+            merged, seen = [], {skip_runopt.lower()}
+            for opt in (params.get_value('RUNOPT') or []) + ([v] if isinstance(v, str) else list(v)):
+                if opt.strip().lower() not in seen:
+                    seen.add(opt.strip().lower())
+                    merged.append(opt.strip())
+            v = merged
         params.set_value(k, v)
 
 

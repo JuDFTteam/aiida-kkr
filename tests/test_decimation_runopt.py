@@ -25,3 +25,10 @@ def test_no_overwrite_keeps_params():
     params = kkrparams(RUNOPT=['DECIMATE'])
     _overwrite_params(params, None, skip_runopt='deci-out')
     assert params.get_value('RUNOPT') == ['DECIMATE']
+
+
+@pytest.mark.parametrize('user', ['LMDOS', ['LMDOS'], ['lmdos   ', 'LMDOS', 'Decimate']])
+def test_runopt_string_case_padding_duplicates(user):
+    params = kkrparams(RUNOPT=['DECIMATE'])
+    _overwrite_params(params, _overwrite({'RUNOPT': user}), skip_runopt='deci-out')
+    assert [opt.lower() for opt in params.get_value('RUNOPT')] == ['decimate', 'lmdos']

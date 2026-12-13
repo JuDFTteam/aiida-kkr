@@ -928,7 +928,7 @@ def get_natyp(structure):
     return counter
 
 
-def get_alat_override(gf_calc, structure):
+def get_alat_override(gf_calc, structure, max_rel_diff=1e-9):
     """
     Return the ALATBASIS in the inputcard of the KKR calculation `gf_calc` if it differs from the alat a new
     inputcard would get for `structure` (by more than KKRimp's tolerance of 1e-11), else None.
@@ -936,6 +936,7 @@ def get_alat_override(gf_calc, structure):
     KKRimp stops if a potential's ALAT differs from the GF write-out's by more than 1e-11, and masci-tools picks
     its Ang->Bohr constant per process (MASCI_TOOLS_USE_OLD_CONSTANTS, about 4e-10 apart), so a calculation made
     under another constant than the stored host run needs that run's ALATBASIS.
+    A relative difference above `max_rel_diff` is a different lattice constant, not constant round-off: None then.
     """
     import re
     from numpy import array
@@ -950,7 +951,7 @@ def get_alat_override(gf_calc, structure):
         return None
     alat_gf = float(match.group(1))
     alat_new = get_alat_from_bravais(array(structure.cell) * get_Ang2aBohr(), is3D=structure.pbc[2])
-    if abs(alat_gf - alat_new) <= 1e-11:
+    if abs(alat_gf - alat_new) <= 1e-11 or abs(alat_gf - alat_new) > max_rel_diff * abs(alat_new):
         return None
     return alat_gf
 

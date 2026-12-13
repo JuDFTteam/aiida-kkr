@@ -383,11 +383,19 @@ class kkr_flex_wc(WorkChain):
             paranode_flex = self.ctx.input_params_KKR
 
         # the host's potentials keep the ALATBASIS of the host run, which KKRimp checks against the write-out's
-        host_calc = self.inputs.remote_data.base.links.get_incoming(link_label_filter='remote_folder').first().node
-        alat_host = get_alat_override(host_calc, find_parent_structure(host_calc))
-        if alat_host is not None:
-            self.report(f'INFO: use ALATBASIS={alat_host} of the host calculation (pk {host_calc.pk})')
-            paranode_flex = update_params_wf(paranode_flex, Dict({'alat_override': alat_host}))
+        # (not when the parameters ask for their own alat, or the host calculation or structure cannot be found)
+        host_link = self.inputs.remote_data.base.links.get_incoming(link_label_filter='remote_folder').first()
+        use_input_alat = any(p.get_dict().get('use_input_alat') for p in (self.ctx.input_params_KKR, paranode_flex))
+        if host_link is not None and not use_input_alat:
+            host_calc = host_link.node
+            try:
+                alat_host = get_alat_override(host_calc, find_parent_structure(host_calc))
+            except Exception as err:  # pylint: disable=broad-except
+                self.report(f'WARNING: host structure not found ({err}), ALATBASIS not taken from the host calculation')
+                alat_host = None
+            if alat_host is not None:
+                self.report(f'INFO: use ALATBASIS={alat_host} of the host calculation (pk {host_calc.pk})')
+                paranode_flex = update_params_wf(paranode_flex, Dict({'alat_override': alat_host, 'add_direct': True}))
         self.ctx.flex_kkrparams = paranode_flex
         self.ctx.flex_runopt = runopt
 
