@@ -683,7 +683,7 @@ of ``kkr_imp_sub`` (`aiida-kkr issue`_, `JuKKR issue 152`_):
     example Mn in Co parallel instead of antiparallel to the host moments. Where this matters, run the impurity once
     with ``mag_init: True`` and once with ``mag_init: False``, and keep the lower total energy at equal charge.
 
-.. _aiida-kkr issue: https://github.com/JuDFTteam/aiida-kkr/issues
+.. _aiida-kkr issue: https://github.com/JuDFTteam/aiida-kkr/issues/228
 .. _JuKKR issue 152: https://iffgit.fz-juelich.de/kkr/jukkr/-/work_items/152
 
 
