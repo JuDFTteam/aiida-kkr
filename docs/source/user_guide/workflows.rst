@@ -656,6 +656,37 @@ Finally we run the workflow::
         remote_data=GF_host_output_folder, wf_parameters=kkrimp_params)
     
     
+Magnetic impurities: the seeding field and the straight-mixing cap
+-------------------------------------------------------------------
+
+With ``mag_init: True`` the workflow breaks the spin symmetry with a seeding field ``hfield = [h, n]``:
+a spin splitting of ``h`` Ry in the first ``n`` KKRimp iterations. Two parameters changed in version 0.14.0
+of ``kkr_imp_sub`` (`aiida-kkr issue`_, `JuKKR issue 152`_):
+
+* **The default field is** ``[0.1, 30]`` **(before:** ``[0.02, 5]`` **).** KKRimp builds with the fix of JuKKR issue
+  152 remove the field after each iteration, as designed. Before the fix, optimised Intel builds kept it in the
+  potential, where it piled up to ``n*h`` and faded only over about 100 iterations, a much stronger seed than set.
+  With the field removed, ``[0.02, 5]`` is too weak: several magnetic impurities (for example Co, Fe or Mn in Cu) end
+  non-magnetic, above their magnetic ground state. ``[0.1, 30]`` reaches the same states as the old builds.
+* **The field runs as a phase of its own.** Its calculations run exactly the field iterations, with straight mixing
+  at ``strmix``, so neither ``nsteps`` nor ``threshold_aggressive_mixing`` cuts the field short. The first field
+  calculation runs at most 5 iterations and checks whether the KKRimp build removes the field (the output line
+  ``shifted back by``). On an older build that keeps it, the field phase ends there, which reproduces the old
+  behaviour, and ``workflow_info`` reports ``hfield_removed_by_kkrimp: False``.
+* **New:** ``max_simple_mixing_steps`` **(default 100).** The workflow switches to aggressive mixing after this many
+  straight-mixing iterations after the field, even if the residual is still above ``threshold_aggressive_mixing``.
+  In some hosts, for example alkali metals, straight mixing otherwise stalls above the threshold. ``None`` switches
+  the cap off.
+
+.. note ::
+    A seed strong enough to find the magnetic ground states can also land in a metastable magnetic state, for
+    example Mn in Co parallel instead of antiparallel to the host moments. Where this matters, run the impurity once
+    with ``mag_init: True`` and once with ``mag_init: False``, and keep the lower total energy at equal charge.
+
+.. _aiida-kkr issue: https://github.com/JuDFTteam/aiida-kkr/issues
+.. _JuKKR issue 152: https://iffgit.fz-juelich.de/kkr/jukkr/-/work_items/152
+
+
 KKR impurity workflow
 +++++++++++++++++++++
 
@@ -720,7 +751,7 @@ Set up some more input parameter nodes for your workflow::
     kkrimp_params = ParameterData(dict={'nsteps': 99, 'convergence_criterion': 1*10**-8, 'strmix': 0.02, 
                                         'threshold_aggressive_mixing': 8*10**-2, 'aggressive_mix': 3,
                                         'aggrmix': 0.04, 'kkr_runmax': 5, 'calc_orbmom': False, 'spinorbit': False,
-                                        'newsol': False, 'mag_init': False, 'hfield': [0.05, 10],
+                                        'newsol': False, 'mag_init': False, 'hfield': [0.1, 30],
                                         'non_spherical': 1, 'nspin': 2})
     # node for parameters needed for the auxiliary voronoi workflow
     voro_aux_params = ParameterData(dict={'num_rerun' : 4, 'fac_cls_increase' : 1.5, 'check_dos': False, 
