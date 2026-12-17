@@ -673,9 +673,10 @@ of ``kkr_imp_sub`` (`aiida-kkr issue`_, `JuKKR issue 152`_):
   calculation runs at most 5 iterations and checks whether the KKRimp build removes the field (the output line
   ``shifted back by``). On an older build that keeps it, the field phase ends there, which reproduces the old
   behaviour, and ``workflow_info`` reports ``hfield_removed_by_kkrimp: False``.
-* **New:** ``max_simple_mixing_steps`` **(default 100).** The workflow switches to aggressive mixing after this many
+* **New:** ``max_simple_mixing_steps`` **(default 40).** The workflow switches to aggressive mixing after this many
   straight-mixing iterations after the field, even if the residual is still above ``threshold_aggressive_mixing``.
-  In some hosts, for example alkali metals, straight mixing otherwise stalls above the threshold. ``None`` switches
+  In some hosts, for example alkali metals, straight mixing otherwise stalls above the threshold. 40 is the smallest
+  cap that kept all seed-sensitive test embeddings of `JuKKR issue 152`_ in their magnetic state; ``None`` switches
   the cap off.
 
 .. note ::

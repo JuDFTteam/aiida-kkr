@@ -98,8 +98,8 @@ def _cap_stub(cap, steps):
 
 
 def test_simple_mixing_cap():
-    """max_simple_mixing_steps: 100 by default, None switches it off; reached once that many simple-mixing iterations ran"""
-    assert kkr_imp_sub_wc._wf_default['max_simple_mixing_steps'] == 100
+    """max_simple_mixing_steps: 40 by default, None switches it off; reached once that many simple-mixing iterations ran"""
+    assert kkr_imp_sub_wc._wf_default['max_simple_mixing_steps'] == 40
     assert not _cap_stub(None, 10**6)._simple_mixing_cap_reached()
     assert not _cap_stub(200, 199)._simple_mixing_cap_reached()
     assert _cap_stub(200, 200)._simple_mixing_cap_reached()

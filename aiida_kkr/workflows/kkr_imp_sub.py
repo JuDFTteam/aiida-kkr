@@ -68,11 +68,13 @@ class kkr_imp_sub_wc(WorkChain):
     [0.02, 5], and workflow_info reports hfield_removed_by_kkrimp = False. After the field phase every calculation gets
     HFIELD = [0.0, 0].
 
-    wf_parameters['max_simple_mixing_steps'] (default 100; None switches it off): switch to aggressive mixing after
+    wf_parameters['max_simple_mixing_steps'] (default 40; None switches it off): switch to aggressive mixing after
     this many simple-mixing iterations (after the field phase), even if the residual has not reached
     threshold_aggressive_mixing. In some hosts simple mixing stalls above that threshold on KKRimp builds that remove the
-    field (kkr/jukkr#152): Fe in K stayed above 1e-2 for 800 iterations; with the cap at 100 it reached the same state in
-    201 iterations in all, against 445 on the old builds. Before version 0.14.0 there was no cap.
+    field (kkr/jukkr#152): Fe in K stayed above 1e-2 for 800 iterations; with the cap at 40 it reached the same state in
+    141 iterations in all, against 445 on the old builds. On the seed-sensitive test embeddings of kkr/jukkr#152, 40 is
+    the smallest cap tested that kept every one in its state (20 lost Fe in Mn; switching right after the field lost Co
+    in Au). Before version 0.14.0 there was no cap.
 
     :return workflow_info: (Dict), Information of workflow results
                                    like success, last result node, list with
@@ -107,7 +109,7 @@ class kkr_imp_sub_wc(WorkChain):
         'nsimplemixfirst': 0,  # number of simple mixing step at the beginning of Broyden mixing
         # an iteration count, or None (off): switch to aggressive mixing once this many simple-mixing iterations
         # after the field phase have not reached threshold_aggressive_mixing, see the class docstring
-        'max_simple_mixing_steps': 100,
+        'max_simple_mixing_steps': 40,
         # a factor (default 0.1) or None (off): the simple-mixing calculations get
         # POT_NS_CUTOFF = POT_NS_WRITE_CUTOFF = factor * convergence_criterion, see the class docstring
         'pot_ns_cutoff_factor_simple_mixing': 0.1,
