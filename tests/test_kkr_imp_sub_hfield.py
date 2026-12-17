@@ -103,3 +103,11 @@ def test_simple_mixing_cap():
     assert not _cap_stub(None, 10**6)._simple_mixing_cap_reached()
     assert not _cap_stub(200, 199)._simple_mixing_cap_reached()
     assert _cap_stub(200, 200)._simple_mixing_cap_reached()
+
+
+def test_simple_mixing_steps_left():
+    """A simple-mixing calculation after the field is cut to the iterations the cap leaves (Fe in K ran 200 with cap 100)."""
+    for cap, steps, left in ((None, 0, None), (100, 0, 100), (100, 60, 40), (100, 100, 1), (100, 250, 1)):
+        stub = _cap_stub(cap, steps)
+        stub._simple_mixing_steps_left = kkr_imp_sub_wc._simple_mixing_steps_left.__get__(stub)
+        assert stub._simple_mixing_steps_left() == left

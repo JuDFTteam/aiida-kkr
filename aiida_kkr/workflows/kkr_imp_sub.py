@@ -695,6 +695,10 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
 
             if last_mixing_scheme == 0 and self._simple_mixing_cap_reached():
                 switch_agressive_mixing = True
+                # the cap ends the simple-mixing phase like reaching threshold_aggressive_mixing does, so the
+                # aggressive-mixing calculation runs to convergence_criterion and ends the workflow when it gets there
+                if not self.ctx.kkr_higher_accuracy:
+                    switch_higher_accuracy = True
                 self.report(
                     f'INFO: {self.ctx.simple_mixing_steps} simple-mixing iterations without reaching '
                     f'threshold_aggressive_mixing (max_simple_mixing_steps), switch to agressive mixing'
@@ -884,6 +888,10 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
                 self.report(f'INFO: field phase, HFIELD {new_params["HFIELD"]} ({self.ctx.hfield_done} done before)')
             else:
                 new_params['HFIELD'] = [0.0, 0]
+                # a simple-mixing calculation stops at the cap, not only between calculations
+                steps_left = self._simple_mixing_steps_left()
+                if self.ctx.last_mixing_scheme == 0 and steps_left is not None and not self.ctx.dos_run:
+                    new_params['SCFSTEPS'] = min(new_params['SCFSTEPS'], steps_left)
 
             # set nspin to 2 if mag_init is used
             if self.ctx.mag_init:
@@ -1277,6 +1285,11 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
         """True if max_simple_mixing_steps is set and that many simple-mixing iterations ran after the field phase"""
         cap = self.ctx.max_simple_mixing_steps
         return cap is not None and self.ctx.simple_mixing_steps >= cap
+
+    def _simple_mixing_steps_left(self):
+        """Simple-mixing iterations left before max_simple_mixing_steps (at least 1), None without a cap"""
+        cap = self.ctx.max_simple_mixing_steps
+        return None if cap is None else max(1, cap - self.ctx.simple_mixing_steps)
 
     def _hfield_next_chunk(self):
         """Field iterations of the next calculation: the first field calculation runs at most
