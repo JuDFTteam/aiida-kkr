@@ -19,7 +19,7 @@ from aiida_kkr.tools import kkrimp_g0
 __copyright__ = (u'Copyright (c), 2017, Forschungszentrum Jülich GmbH, '
                  'IAS-1/PGI-1, Germany. All rights reserved.')
 __license__ = 'MIT license, see LICENSE.txt file'
-__version__ = '0.13.1'
+__version__ = '0.14.0'
 __contributors__ = (u'Fabian Bertoldo', u'Philipp Ruessmann', u'David Antognini Silva')
 
 #TODO: work on return results function
@@ -57,6 +57,25 @@ class kkr_imp_sub_wc(WorkChain):
     POT_NS_WRITE_CUTOFF key; the setting is then switched off, with a warning in the report. Values given for these keys
     in params_overwrite win, on every calculation.
 
+    wf_parameters['mag_init'] and ['hfield'] = [h, n] (default [0.1, 30]): seed a magnetic state with a spin splitting
+    of h Ry in the first n KKRimp iterations. KKRimp builds with the fix of kkr/jukkr#152 remove the field after each
+    iteration, so the field must last long enough for the input potential to follow it under straight mixing (roughly
+    1/strmix iterations, or a stronger field for fewer). The field runs as a phase of its own: calculations with exactly
+    the remaining field iterations, straight mixing at strmix and a QBOUND out of reach, so neither nsteps nor
+    threshold_aggressive_mixing cuts it short. The first of them runs at most 5 iterations; if its output has no
+    'shifted back by' line, the KKRimp build keeps the field in the potential (builds before kkr/jukkr#152, optimised
+    Intel ones), where a long field would pile up to n*h, so the field phase ends there, as with the old default
+    [0.02, 5], and workflow_info reports hfield_removed_by_kkrimp = False. After the field phase every calculation gets
+    HFIELD = [0.0, 0].
+
+    wf_parameters['max_simple_mixing_steps'] (default 40; None switches it off): switch to aggressive mixing after
+    this many simple-mixing iterations (after the field phase), even if the residual has not reached
+    threshold_aggressive_mixing. In some hosts simple mixing stalls above that threshold on KKRimp builds that remove the
+    field (kkr/jukkr#152): Fe in K stayed above 1e-2 for 800 iterations; with the cap at 40 it reached the same state in
+    141 iterations in all, against 445 on the old builds. On the seed-sensitive test embeddings of kkr/jukkr#152, 40 is
+    the smallest cap tested that kept every one in its state (20 lost Fe in Mn; switching right after the field lost Co
+    in Au). Before version 0.14.0 there was no cap.
+
     :return workflow_info: (Dict), Information of workflow results
                                    like success, last result node, list with
                                    convergence behavior
@@ -88,11 +107,14 @@ class kkr_imp_sub_wc(WorkChain):
         'aggrmix': 0.01,  # mixing factor of aggressive mixing
         'broyden-number': 20,  # number of potentials to 'remember' for Broyden's mixing
         'nsimplemixfirst': 0,  # number of simple mixing step at the beginning of Broyden mixing
+        # an iteration count, or None (off): switch to aggressive mixing once this many simple-mixing iterations
+        # after the field phase have not reached threshold_aggressive_mixing, see the class docstring
+        'max_simple_mixing_steps': 40,
         # a factor (default 0.1) or None (off): the simple-mixing calculations get
         # POT_NS_CUTOFF = POT_NS_WRITE_CUTOFF = factor * convergence_criterion, see the class docstring
         'pot_ns_cutoff_factor_simple_mixing': 0.1,
         'mag_init': False,  # initialize and converge magnetic calculation
-        'hfield': [0.02, 5],  # Ry                     # external magnetic field used in initialization step
+        'hfield': [0.1, 30],  # [Ry, iterations] seeding field of the field phase, see the class docstring
         'init_pos': None,  # position in unit cell where magnetic field is applied [default (None) means apply to all]
         'dos_run':
         False,  # specify if DOS should be calculated (!KKRFLEXFILES with energy contour necessary as GF_remote_data!)
@@ -346,6 +368,10 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
         self.ctx.nsteps = wf_dict.get('nsteps', self._wf_default['nsteps'])
         self.ctx.broyden_num = wf_dict.get('broyden-number', self._wf_default['broyden-number'])
         self.ctx.nsimplemixfirst = wf_dict.get('nsimplemixfirst', self._wf_default['nsimplemixfirst'])
+        self.ctx.max_simple_mixing_steps = wf_dict.get(
+            'max_simple_mixing_steps', self._wf_default['max_simple_mixing_steps']
+        )
+        self.ctx.simple_mixing_steps = 0  # simple-mixing iterations after the field phase
         self.ctx.pot_ns_cutoff_factor = wf_dict.get(
             'pot_ns_cutoff_factor_simple_mixing', self._wf_default['pot_ns_cutoff_factor_simple_mixing']
         )
@@ -368,7 +394,11 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
         self.ctx.mag_init = wf_dict.get('mag_init', self._wf_default['mag_init'])
         self.ctx.hfield = wf_dict.get('hfield', self._wf_default['hfield'])
         self.ctx.xinit = wf_dict.get('init_pos', self._wf_default['init_pos'])
-        self.ctx.mag_init_step_success = False
+        # seeding field phase (kkr/jukkr#152): field iterations done, iterations of the last calculation's field,
+        # and whether the KKRimp build removes the field after each iteration (None: not known yet)
+        self.ctx.hfield_done = 0
+        self.ctx.hfield_last_chunk = 0
+        self.ctx.hfield_removed = None
 
         # DOS
         self.ctx.dos_run = wf_dict.get('dos_run', self._wf_default['dos_run'])
@@ -665,6 +695,17 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
             if last_mixing_scheme is None:
                 last_mixing_scheme = 0
 
+            if last_mixing_scheme == 0 and self._simple_mixing_cap_reached():
+                switch_agressive_mixing = True
+                # the cap ends the simple-mixing phase like reaching threshold_aggressive_mixing does, so the
+                # aggressive-mixing calculation runs to convergence_criterion and ends the workflow when it gets there
+                if not self.ctx.kkr_higher_accuracy:
+                    switch_higher_accuracy = True
+                self.report(
+                    f'INFO: {self.ctx.simple_mixing_steps} simple-mixing iterations without reaching '
+                    f'threshold_aggressive_mixing (max_simple_mixing_steps), switch to agressive mixing'
+                )
+
             if convergence_on_track:
                 last_rms = self.ctx.last_rms_all[-1]
                 if last_rms < self.ctx.threshold_aggressive_mixing and last_mixing_scheme == 0:
@@ -826,7 +867,8 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
                 new_params['QBOUND'] = self.ctx.convergence_criterion
                 new_params.update(self._pot_ns_cutoffs(simple_mixing=False))
 
-            # initial magnetization
+            # initial magnetization: the field phase (see the class docstring); HFIELD is set in every calculation,
+            # since a calculation restarted from a remote folder would otherwise inherit its parent's field
             if initial_settings and self.ctx.mag_init:
                 if self.ctx.hfield[0] <= 0.0 or self.ctx.hfield[1] == 0:
                     self.report(
@@ -834,13 +876,24 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
                         .format(self._wf_default['hfield'])
                     )
                     self.ctx.hfield = self._wf_default['hfield']
-                new_params['HFIELD'] = self.ctx.hfield
-            elif self.ctx.mag_init and self.ctx.mag_init_step_success:  # turn off initialization after first (successful) iteration
-                new_params['HFIELD'] = [0.0, 0]
-            elif not self.ctx.mag_init:
+            if not self.ctx.mag_init:
                 self.report("INFO: mag_init is False. Overwrite 'HFIELD' to '0.0' and 'LINIPOL' to 'False'.")
-                # reset mag init to avoid resinitializing
+            chunk = self._hfield_next_chunk()
+            self.ctx.hfield_last_chunk = chunk
+            if chunk > 0:
+                new_params['HFIELD'] = [self.ctx.hfield[0], chunk]
+                new_params['SCFSTEPS'] = chunk
+                new_params['QBOUND'] = self._HFIELD_PHASE_QBOUND
+                new_params['IMIX'] = 0
+                new_params['MIXFAC'] = self.ctx.strmix
+                self.ctx.last_mixing_scheme = 0
+                self.report(f'INFO: field phase, HFIELD {new_params["HFIELD"]} ({self.ctx.hfield_done} done before)')
+            else:
                 new_params['HFIELD'] = [0.0, 0]
+                # a simple-mixing calculation stops at the cap, not only between calculations
+                steps_left = self._simple_mixing_steps_left()
+                if self.ctx.last_mixing_scheme == 0 and steps_left is not None and not self.ctx.dos_run:
+                    new_params['SCFSTEPS'] = min(new_params['SCFSTEPS'], steps_left)
 
             # set nspin to 2 if mag_init is used
             if self.ctx.mag_init:
@@ -1137,11 +1190,8 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
         message = f'INFO: last_rms_all: {self.ctx.last_rms_all}'
         self.report(message)
 
-        # turn off initial magnetization once one step was successful (update_kkr_params) used in
-        if self.ctx.mag_init and self.convergence_on_track():  # and self.ctx.kkrimp_step_success:
-            self.ctx.mag_init_step_success = True
-        else:
-            self.ctx.mag_init_step_success = False
+        # field phase: count the field iterations and check whether the build removed the field
+        self._hfield_after_calc()
 
         # store some statistics used to print table in the end of the report
         tmplist = self.ctx.KKR_steps_stats.get('success', [])
@@ -1155,6 +1205,10 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
         except:
             self.ctx.warnings.append('cound not set isteps in KKR_steps_stats dict')
             isteps = -1
+
+        # simple-mixing iterations after the field phase, for max_simple_mixing_steps
+        if self.ctx.kkrimp_step_success and self.ctx.last_mixing_scheme == 0 and self.ctx.hfield_last_chunk <= 0:
+            self.ctx.simple_mixing_steps += max(isteps, 0)
 
         try:
             first_rms = self.ctx.last_rms_all[0]
@@ -1226,12 +1280,66 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
             qbound <= self.ctx.convergence_criterion
         )
 
+    _HFIELD_PROBE_ITERATIONS = 5  # field iterations of the first field calculation, which tests the build
+    _HFIELD_PHASE_QBOUND = 1e-12  # QBOUND of the field calculations, out of reach so that they run every iteration
+
+    def _simple_mixing_cap_reached(self):
+        """True if max_simple_mixing_steps is set and that many simple-mixing iterations ran after the field phase"""
+        cap = self.ctx.max_simple_mixing_steps
+        return cap is not None and self.ctx.simple_mixing_steps >= cap
+
+    def _simple_mixing_steps_left(self):
+        """Simple-mixing iterations left before max_simple_mixing_steps (at least 1), None without a cap"""
+        cap = self.ctx.max_simple_mixing_steps
+        return None if cap is None else max(1, cap - self.ctx.simple_mixing_steps)
+
+    def _hfield_next_chunk(self):
+        """Field iterations of the next calculation: the first field calculation runs at most
+        _HFIELD_PROBE_ITERATIONS, the next one the rest; 0 once the field phase is over or the build keeps the field"""
+        if not self.ctx.mag_init or self.ctx.hfield_removed is False:
+            return 0
+        remaining = int(self.ctx.hfield[1]) - self.ctx.hfield_done
+        if remaining <= 0:
+            return 0
+        if self.ctx.hfield_done == 0:
+            return min(remaining, self._HFIELD_PROBE_ITERATIONS)
+        return remaining
+
+    def _hfield_after_calc(self):
+        """After a successful field calculation: count its field iterations; after the first, find out whether the
+        KKRimp build removes the field, and end the field phase with a warning if it does not"""
+        if self.ctx.hfield_last_chunk <= 0 or not self.ctx.kkrimp_step_success:
+            return
+        self.ctx.hfield_done += self.ctx.hfield_last_chunk
+        if self.ctx.hfield_removed is None:
+            self.ctx.hfield_removed = self._kkrimp_removed_field()
+            if not self.ctx.hfield_removed:
+                message = (
+                    'WARNING: this KKRimp build keeps the HFIELD field in the potential (no "shifted back by" in its '
+                    'output; builds before kkr/jukkr#152): the field phase ends after the first '
+                    f'{self.ctx.hfield_done} iterations, as with the old default hfield [0.02, 5]'
+                )
+                self.report(message)
+                self.ctx.warnings.append(message)
+
+    def _kkrimp_removed_field(self):
+        """True if the last KKRimp calculation printed 'shifted back by', i.e. removed the field after the energy loop"""
+        try:
+            with self.ctx.last_calc.outputs.retrieved.open(KkrimpCalculation._OUTPUT_FILE_NAME) as f:
+                return 'shifted back by' in f.read()
+        except (AttributeError, OSError, FileNotFoundError):
+            return False
+
     def convergence_on_track(self):
         """
         Check if convergence behavior of the last calculation is on track (i.e. going down)
         """
 
         on_track = True
+        # a field calculation is on track by design: the field drives the residual, which says nothing about convergence
+        if self.ctx.hfield_last_chunk > 0 and self.ctx.kkrimp_step_success:
+            self.report('INFO: convergence check: field calculation, on track by design')
+            return True
         threshold = 5.  # used to check condition if at least one of charnge_neutrality, rms-error goes down fast enough
 
         # first check if previous calculation was stopped due to reaching the QBOUND limit
@@ -1355,6 +1463,8 @@ from `kkrimp_remote`, more than one impurity) the workflow runs without it; `g0_
         outputnode_dict['workflow_version'] = self._workflowversion
         outputnode_dict['material'] = self.ctx.formula
         outputnode_dict['loop_count'] = self.ctx.loop_count
+        outputnode_dict['hfield_iterations_applied'] = self.ctx.hfield_done
+        outputnode_dict['hfield_removed_by_kkrimp'] = self.ctx.hfield_removed
         outputnode_dict['warnings'] = self.ctx.warnings
         outputnode_dict['successful'] = self.ctx.successful
         outputnode_dict['last_params_nodeinfo'] = {'uuid': last_params_uuid, 'pk': last_params_pk}
