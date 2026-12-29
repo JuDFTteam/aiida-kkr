@@ -5,18 +5,15 @@ In this module you find the base workflow for a impurity DOS calculation and
 some helper methods to do so with AiiDA
 """
 
-from aiida.orm import Code, load_node, CalcJobNode, Float, Int, Str, Dict, RemoteData, SinglefileData, XyData, Bool
+from aiida.orm import Code, load_node, CalcJobNode, Float, Int, Str, Dict, RemoteData, SinglefileData, XyData, Bool, FolderData
 from aiida.plugins import DataFactory
 from aiida.engine import if_, ToContext, WorkChain, calcfunction
 from aiida.common import LinkType
-from aiida.common.folders import SandboxFolder
 from aiida_kkr.tools import truncate_string
 from aiida_kkr.workflows.gf_writeout import kkr_flex_wc
 from aiida_kkr.workflows.kkr_imp_sub import kkr_imp_sub_wc
 from aiida_kkr.workflows.dos import kkr_dos_wc
 from aiida_kkr.calculations import KkrimpCalculation
-import tarfile
-import os
 from aiida_kkr.tools.save_output_nodes import create_out_dict_node
 from aiida_kkr.tools.common_workfunctions import get_extra_options
 
@@ -646,34 +643,16 @@ label: {self.ctx.label_wf}
         dos_retrieved = last_calc.outputs.retrieved
 
         if KkrimpCalculation._FILENAME_TAR in dos_retrieved.base.repository.list_object_names():
-            # deal with packed output files (overwrites dos_retrieved with sandbox into which files are extracted
-            # this way the unpacked files are deleted after parsing and only the tarball is kept in the retrieved directory
+            # The DOS parser is a calcfunction and requires a repository-backed input.
+            unpacked = FolderData()
+            with KkrimpCalculation.open_output_archive(dos_retrieved) as archive:
+                for member in archive:
+                    if member.isfile() and member.name.startswith(('out_ldos.', 'out_lmdos.')):
+                        with archive.extractfile(member) as source:
+                            unpacked.base.repository.put_object_from_filelike(source, member.name)
+            dos_retrieved = unpacked
 
-            # for this we create a Sandbox folder
-            with SandboxFolder() as tempfolder:
-                # get abs paths of tempfolder and tarfile (needed by extract method of tarfile)
-
-                # get abs path of tempfolder
-                with tempfolder.open('.dummy', 'w') as tmpfile:
-                    tempfolder_path = os.path.dirname(tmpfile.name)
-                # get path of tarfile
-                with dos_retrieved.base.repository.open(KkrimpCalculation._FILENAME_TAR) as tf:
-                    tfpath = tf.name
-
-                # extract file from tarfile of retrieved to tempfolder
-                with tarfile.open(tfpath) as tf:
-                    tar_filenames = [ifile.name for ifile in tf.getmembers()]
-                    for filename in tar_filenames:
-                        if 'dos' in filename:  # should extract all out_ldos*, out_lmdos* files
-                            tf.extract(filename, tempfolder_path)  # extract to tempfolder
-
-                # now files are in tempfolder from where we can extract the dos data
-                dos_extracted, dosXyDatas = self.extract_dos_data_from_folder(tempfolder, last_calc)
-        else:
-            # extract directly from retrieved (no tarball there)
-            dos_extracted, dosXyDatas = self.extract_dos_data_from_folder(dos_retrieved, last_calc)
-
-        return dos_extracted, dosXyDatas
+        return self.extract_dos_data_from_folder(dos_retrieved, last_calc)
 
     def extract_dos_data_from_folder(self, folder, last_calc):
         """
@@ -683,13 +662,7 @@ label: {self.ctx.label_wf}
         # initialize in case dos data is not extracted
         dosXyDatas = None
 
-        # get list of files in directory (needed since SandboxFolder does not have `list_object_names` method)
-        # also extract absolute path of folder (needed by parse_impdosfiles since calcfunction does not work with SandboxFolder as input)
-        if isinstance(folder, SandboxFolder):
-            folder_abspath = folder.abspath
-            filelist = os.listdir(folder_abspath)
-        else:
-            filelist = folder.base.repository.list_object_names()
+        filelist = folder.base.repository.list_object_names()
 
         # check if out_ldos* files are there and parse dos files
         if 'out_ldos.interpol.atom=01_spin1.dat' in filelist or 'out_ldos.interpol.atom=001_spin1.dat' in filelist:
