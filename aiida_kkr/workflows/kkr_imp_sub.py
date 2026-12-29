@@ -11,7 +11,6 @@ from masci_tools.io.kkr_params import kkrparams
 from aiida_kkr.tools import test_and_get_codenode, get_inputs_kkrimp, kick_out_corestates_wf, get_ldaumatrices, get_LDAU_initmatrices_dict
 from aiida_kkr.calculations.kkrimp import KkrimpCalculation
 from numpy import array
-import tarfile, os
 from aiida_kkr.tools.save_output_nodes import create_out_dict_node
 from aiida_kkr.tools.common_workfunctions import get_extra_options, kkrparams_dict_without_none
 from aiida_kkr.tools import kkrimp_g0
@@ -1585,29 +1584,11 @@ def extract_imp_pot_sfd(retrieved_folder):
     """
     Extract potential file from retrieved folder and save as SingleFileData
     """
-    # take output potential file either from tarfile or directy from output folder
-
+    filename = KkrimpCalculation._OUT_POTENTIAL
     if KkrimpCalculation._FILENAME_TAR in retrieved_folder.base.repository.list_object_names():
-        print('take potfile from tar file of retrieved')
-        # take potfile after extracting tar file
-        # get full filename
-        with retrieved_folder.base.repository.open(KkrimpCalculation._FILENAME_TAR) as tar_file:
-            tarfilename = tar_file.name
-        print('tarfile name:', tarfilename)
-        # open tarfile and extract potfile
-        with tarfile.open(tarfilename) as tar_file:
-            print('extract potfile:', KkrimpCalculation._OUT_POTENTIAL)
-            tar_file.extract(KkrimpCalculation._OUT_POTENTIAL, os.path.dirname(tarfilename))
-            with retrieved_folder.base.repository.open(KkrimpCalculation._OUT_POTENTIAL, 'rb') as pot_file:
-                print('get potfile sfd:', pot_file)
-                imp_pot_sfd = SinglefileData(file=pot_file)
+        with KkrimpCalculation.open_output_archive(retrieved_folder) as archive:
+            with archive.extractfile(filename) as pot_file:
+                return SinglefileData(file=pot_file, filename=filename)
 
-        # delete extracted potfile again
-        print('delete potfile from outfile:', KkrimpCalculation._OUT_POTENTIAL)
-        retrieved_folder.base.repository.delete_object(KkrimpCalculation._OUT_POTENTIAL)
-    else:
-        # take potfile directly from output
-        with retrieved_folder.base.repository.open(KkrimpCalculation._OUT_POTENTIAL, 'rb') as pot_file:
-            imp_pot_sfd = SinglefileData(file=pot_file)
-
-    return imp_pot_sfd
+    with retrieved_folder.base.repository.open(filename, 'rb') as pot_file:
+        return SinglefileData(file=pot_file)

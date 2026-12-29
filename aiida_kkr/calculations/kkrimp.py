@@ -19,6 +19,8 @@ from aiida_kkr.tools import kkrimp_g0
 from masci_tools.io.common_functions import search_string, get_ef_from_potfile
 import os
 import tarfile
+from contextlib import contextmanager
+from shutil import copyfileobj
 import numpy as np
 
 __copyright__ = (u'Copyright (c), 2018, Forschungszentrum Jülich GmbH, '
@@ -755,19 +757,11 @@ and kept out of the repository; the calculation deletes it on the remote after K
             ).first().node.base.links.get_outgoing().get_node_by_label('retrieved')
             self.report(f'potfile {retrieved} {self._OUT_POTENTIAL}')
 
-            # extract file from host's tarball (extract to tempfolder and use from there, this way the unnessesary files are deleted once submission is done)
-            tar_filenames = []
             if self._FILENAME_TAR in retrieved.base.repository.list_object_names():
-                # get path of tarfile
-                with retrieved.base.repository.open(self._FILENAME_TAR) as tf:
-                    tfpath = tf.name
-                # extract file from tarfile of retrieved to tempfolder
-                with tarfile.open(tfpath) as tf:
-                    tar_filenames = [ifile.name for ifile in tf.getmembers()]
-                    self.report(f'extract potfile from tarball {tar_filenames}')
-                    filename = self._OUT_POTENTIAL
-                    if filename in tar_filenames:
-                        tf.extract(filename, tempfolder_path)  # extract to tempfolder
+                with self.open_output_archive(retrieved) as archive:
+                    with archive.extractfile(self._OUT_POTENTIAL) as source:
+                        with tempfolder.open(self._OUT_POTENTIAL, 'wb') as target:
+                            copyfileobj(source, target)
             else:  # otherwise copy from retrieved to tempfolder (rest of calculation needs files to be in tempfolder)
                 filename = self._OUT_POTENTIAL
                 if filename in retrieved.base.repository.list_object_names():
@@ -1307,48 +1301,31 @@ and kept out of the repository; the calculation deletes it on the remote after K
         return remote_symlink_list, local_copy_list
 
     @classmethod
-    def get_ldaupot_from_retrieved(self, retrieved, tempfolder):
-        """
-        Extract ldaupot from output of KKRimp retreived to tempfolder.
-        The extracted file in tempfolder will be named ldaupot_old.
+    @contextmanager
+    def open_output_archive(cls, retrieved):
+        """Keep the repository stream open while reading a legacy KKRimp archive."""
+        with retrieved.base.repository.open(cls._FILENAME_TAR, 'rb') as stream:
+            with tarfile.open(fileobj=stream) as archive:
+                yield archive
 
-        returns True of ldaupot was found, otherwise returns False
-        """
-        tar_filenames = []
-        has_ldaupot = False
-        if self._FILENAME_TAR in retrieved.base.repository.list_object_names():
-            # get path of tempfolder
-            with tempfolder.open('.dummy', 'w') as tmpfile:
-                tempfolder_path = os.path.dirname(tmpfile.name)
-
-            # get path of tarfile
-            with retrieved.base.repository.open(self._FILENAME_TAR) as tf:
-                tfpath = tf.name
-
-            # extract file from tarfile of retrieved to tempfolder
-            with tarfile.open(tfpath) as tf:
-                tar_filenames = [ifile.name for ifile in tf.getmembers()]
-                if self._LDAUPOT in tar_filenames:
-                    has_ldaupot = True
-                    tf.extract(self._LDAUPOT, tempfolder_path)  # extract to tempfolder
-            # copy to new filename
-            if has_ldaupot:
-                with tempfolder.open(self._LDAUPOT + '_old', u'w') as newfile:
-                    with tempfolder.open(self._LDAUPOT, u'r') as oldfile:
-                        newfile.writelines(oldfile.readlines())
-
-            # remove dummy file
-            if '.dummy' in os.listdir(tempfolder_path):
-                os.remove(os.path.join(tempfolder_path, '.dummy'))
-
-        else:  # otherwise copy from retrieved to tempfolder (rest of calculation needs files to be in tempfolder)
-            if self._LDAUPOT in retrieved.base.repository.list_object_names():
-                has_ldaupot = True
-                with tempfolder.open(self._LDAUPOT + '_old', u'w') as newfile:
-                    with retrieved.base.repository.open(self._LDAUPOT, u'r') as oldfile:
-                        newfile.writelines(oldfile.readlines())
-
-        return has_ldaupot
+    @classmethod
+    def get_ldaupot_from_retrieved(cls, retrieved, tempfolder):
+        """Copy the optional LDA+U restart potential to ldaupot_old and report whether it was found."""
+        filenames = retrieved.base.repository.list_object_names()
+        if cls._FILENAME_TAR in filenames:
+            with cls.open_output_archive(retrieved) as archive:
+                if cls._LDAUPOT not in archive.getnames():
+                    return False
+                with archive.extractfile(cls._LDAUPOT) as source:
+                    with tempfolder.open(cls._LDAUPOT + '_old', 'wb') as target:
+                        copyfileobj(source, target)
+        elif cls._LDAUPOT in filenames:
+            with retrieved.base.repository.open(cls._LDAUPOT, 'rb') as source:
+                with tempfolder.open(cls._LDAUPOT + '_old', 'wb') as target:
+                    copyfileobj(source, target)
+        else:
+            return False
+        return True
 
     def add_jij_files(self, tempfolder, retrieve_list):
         """
