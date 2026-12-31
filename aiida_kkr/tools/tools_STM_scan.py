@@ -180,7 +180,8 @@ def extract_host_potential(add_position, host_calc):
     # read potential from host's retrieved node
     with host_calc.outputs.retrieved.base.repository.open('out_potential') as _f:
         pot_txt = _f.readlines()
-    iline_startpot = np.array([i for i, l in enumerate(pot_txt) if 'exc:' in l])
+    iline_startpot = [i for i, line in enumerate(pot_txt) if 'exc:' in line]
+    iline_startpot.append(len(pot_txt))  # the last potential ends at EOF
 
     # extract nspin from host calc
     nspin = host_calc.inputs.parameters['NSPIN']
@@ -445,37 +446,19 @@ def symmetry_parser(host_calc):
 
     sym_ops = [item for sublist in symmetry_operations for item in sublist]
 
-    lattice_vectors = []
-
-    in_lattice_section = False
-    start_read = False
-    #
-    for line in read:
-        line = line.strip()  # Remove leading and trailing whitespace
-        if 'normalised (ALAT)' in line:
-            # Start reading symmetry section
-            in_lattice_section = True
-        if in_lattice_section and line.startswith('----------------------                ----------------------'):
-            start_read = True
-        if in_lattice_section and start_read and not line.startswith(
-            '----------------------                ----------------------'
-        ):
-            # Found the line containing symmetry operations
-            lattice_vectors.append(line.split())
-        if in_lattice_section and start_read and lattice_vectors and line.startswith(
-            '----------------------                ----------------------'
-        ):
-            break  # Exit the loop after every instance of the symmetries have been found
-
-    # parsing of the data
+    # The separators of the normalised lattice table differ between film and bulk output.
     list_vec = []
-    list_mat = []
+    in_lattice_section = False
+    for line in read:
+        if 'normalised (ALAT)' in line:
+            in_lattice_section = True
+        elif in_lattice_section and line.lstrip().startswith(('a_1:', 'a_2:', 'a_3:')):
+            x, y = line.split()[1:3]
+            list_vec.append([float(x), float(y)])
+        elif list_vec:
+            break
 
-    # Retrieve the vectors needed
-    for l_vec in lattice_vectors:
-        x = l_vec[1]
-        y = l_vec[2]
-        list_vec.append([float(x), float(y)])
+    list_mat = []
 
     # Retrieve the matrix corresponding to the sysymmetry_operations
     for sym in sym_ops:
